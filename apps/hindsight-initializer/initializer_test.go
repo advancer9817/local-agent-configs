@@ -12,7 +12,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -299,6 +301,7 @@ func TestSessionPreviewRejectsLegacyServerBeforeUpload(t *testing.T) {
 func TestMixedInventorySeparatesSessionsFromDocumentBatches(t *testing.T) {
 	dir, shared := t.TempDir(), t.TempDir()
 	var sessionIDs []string
+	var sessionMu sync.Mutex
 	var archiveCalls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -318,7 +321,9 @@ func TestMixedInventorySeparatesSessionsFromDocumentBatches(t *testing.T) {
 				return
 			}
 			id, _ := manifest["session_id"].(string)
+			sessionMu.Lock()
 			sessionIDs = append(sessionIDs, id)
+			sessionMu.Unlock()
 			respond(w, 200, map[string]any{"accepted": []map[string]string{{"job_id": id, "status": "pending"}}})
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/archives"):
 			archiveCalls++
@@ -356,6 +361,7 @@ func TestMixedInventorySeparatesSessionsFromDocumentBatches(t *testing.T) {
 	if err != nil || len(products) != 3 || archiveCalls != 1 {
 		t.Fatalf("mixed sources were not routed separately: products=%+v archives=%d err=%v", products, archiveCalls, err)
 	}
+	sort.Strings(sessionIDs)
 	if strings.Join(sessionIDs, ",") != "claude-source,codex-sid" {
 		t.Fatalf("session boundaries or fallback identities lost: %v", sessionIDs)
 	}
@@ -511,6 +517,8 @@ func TestRemoteTestRequiresMCPAuthentication(t *testing.T) {
 }
 
 func TestScopeChangeInvalidatesStagedProducts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	dir := t.TempDir()
 	a, err := newApp(dir)
 	if err != nil {

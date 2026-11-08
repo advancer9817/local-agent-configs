@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-func uploadProducts(ctx context.Context, c Config, products []Product, root, sharedRoot string, log func(string)) error {
+func uploadProductsSerial(ctx context.Context, c Config, products []Product, root, sharedRoot string, log func(string)) error {
 	if err := c.validate(true, false); err != nil {
 		return err
 	}
@@ -30,8 +30,17 @@ func uploadProducts(ctx context.Context, c Config, products []Product, root, sha
 		if err = requestJSON(ctx, "GET", ingestURL(c, "/jobs/"+p.JobID+"?preview=true"), c.Token, nil, &before); err != nil {
 			return err
 		}
-		if before.ID != p.JobID || before.Text != string(body) || (before.Status != "prepared" && before.Status != "retaining" && before.Status != "completed") {
+		if before.ID != p.JobID || before.Text != string(body) {
 			return errors.New("服务端预览或任务状态已变化，未确认入库")
+		}
+		if before.Status == "failed" || before.Status == "degraded" {
+			var retried RemoteJob
+			if err = requestJSON(ctx, "POST", ingestURL(c, "/jobs/"+p.JobID+"/retry"), c.Token, map[string]any{}, &retried); err != nil {
+				return err
+			}
+			if retried.ID != p.JobID {
+				return errors.New("远端重试任务身份不匹配")
+			}
 		}
 		if before.Status == "prepared" {
 			var committed RemoteJob

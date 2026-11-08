@@ -20,14 +20,16 @@ type AgentConfig struct {
 }
 
 type Config struct {
-	API       string                 `json:"api_url"`
-	Bank      string                 `json:"bank_id"`
-	Token     string                 `json:"mcp_token"`
-	Agents    map[string]AgentConfig `json:"agents"`
-	Roots     []string               `json:"document_roots"`
-	IdleHours int                    `json:"idle_hours"`
-	MaxFileMB int                    `json:"max_file_mb"`
-	HasToken  bool                   `json:"has_token,omitempty"`
+	AgentHistoryOnly bool                   `json:"agent_history_only"`
+	Concurrency      int                    `json:"upload_concurrency"`
+	API              string                 `json:"api_url"`
+	Bank             string                 `json:"bank_id"`
+	Token            string                 `json:"mcp_token"`
+	Agents           map[string]AgentConfig `json:"agents"`
+	Roots            []string               `json:"document_roots"`
+	IdleHours        int                    `json:"idle_hours"`
+	MaxFileMB        int                    `json:"max_file_mb"`
+	HasToken         bool                   `json:"has_token,omitempty"`
 }
 
 func hashText(s string) string {
@@ -50,7 +52,7 @@ func homePath(parts ...string) string {
 
 func defaultConfig() Config {
 	return Config{
-		Bank: "agent-memory", IdleHours: 24, MaxFileMB: 10,
+		Concurrency: 3, Bank: "agent-memory", IdleHours: 24, MaxFileMB: 10,
 		Agents: map[string]AgentConfig{
 			"codex":  {true, homePath(".codex")},
 			"claude": {true, homePath(".claude")},
@@ -144,10 +146,11 @@ func publicConfig(c Config) Config {
 
 func (c Config) scopeKey() string {
 	b, _ := json.Marshal(struct {
+		AgentHistoryOnly     bool `json:",omitempty"`
 		Agents               map[string]AgentConfig
 		Roots                []string
 		IdleHours, MaxFileMB int
-	}{c.Agents, c.Roots, c.IdleHours, c.MaxFileMB})
+	}{c.AgentHistoryOnly, c.Agents, c.Roots, c.IdleHours, c.MaxFileMB})
 	return hashText(string(b))
 }
 
@@ -165,6 +168,9 @@ func validateEndpoint(raw string) error {
 }
 
 func (c Config) validate(requireRemote, requireModel bool) error {
+	if c.Concurrency < 0 || c.Concurrency > 8 {
+		return errors.New("上传并发数需为 1–8")
+	}
 	if c.IdleHours < 1 || c.IdleHours > 8760 || c.MaxFileMB < 1 || c.MaxFileMB > 100 {
 		return errors.New("闲置时长需为 1–8760 小时，单文件限制需为 1–100 MB")
 	}
@@ -185,4 +191,11 @@ func (c Config) validate(requireRemote, requireModel bool) error {
 		}
 	}
 	return nil
+}
+
+func (c Config) workers() int {
+	if c.Concurrency == 0 {
+		return 3
+	}
+	return c.Concurrency
 }

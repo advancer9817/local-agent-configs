@@ -307,9 +307,32 @@ func walkSafe(ctx context.Context, root string, visit func(string, os.FileInfo) 
 }
 
 func scanLocal(ctx context.Context, cfg Config, root string, log func(string)) (Inventory, error) {
+	if cfg.AgentHistoryOnly {
+		inv, err := discoverSources(ctx, cfg, sortedDiscoveryRoots(cfg, nil), []string{root}, log, nil)
+		if err != nil {
+			return inv, err
+		}
+		ids := []string{}
+		for _, s := range inv.Sources {
+			if s.Status == "discovered" {
+				ids = append(ids, s.ID)
+			}
+		}
+		if len(ids) == 0 {
+			return inv, atomicJSON(filepath.Join(root, "inventory.json"), inv)
+		}
+		return extractDiscovered(ctx, cfg, inv, ids, root, log, func(inv Inventory, p DiscoveryProgress) {
+			reportProgress(ctx, "提取智能体历史对话", p.Files, p.Visited, p.Current, "篇来源")
+		})
+	}
 	builder := newInventoryBuilder(root, Inventory{})
 	seenPath := map[string]bool{}
-	add := builder.add
+	add := func(s Source) error {
+		reportProgress(ctx, "提取本地正文", len(builder.inv.Sources), 0, s.Path, "篇来源")
+		err := builder.add(s)
+		reportProgress(ctx, "提取本地正文", len(builder.inv.Sources), 0, s.Path, "篇来源")
+		return err
+	}
 	age := time.Duration(cfg.IdleHours) * time.Hour
 	max := int64(cfg.MaxFileMB) * 1024 * 1024
 	for _, agent := range []string{"codex", "claude", "hermes"} {
@@ -426,7 +449,30 @@ func scanLocal(ctx context.Context, cfg Config, root string, log func(string)) (
 }
 
 func scanHermesDB(ctx context.Context, path string, age time.Duration, max int64, add func(Source) error) error {
-	u := &url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	emitted := false
+	err := scanHermesDBAt(ctx, path, path, age, max, func(s Source) error {
+		emitted = true
+		return add(s)
+	})
+	var coded interface{ Code() int }
+	if err == nil || emitted || ctx.Err() != nil || !errors.As(err, &coded) {
+		return err
+	}
+	switch coded.Code() & 255 {
+	case 10, 8, 14: // SQLite I/O, read-only or open failure, including WAL shared memory.
+		local, cleanup, copyErr := snapshotHermesDB(ctx, path)
+		if copyErr != nil {
+			return fmt.Errorf("读取 Hermes 数据库失败：%w；本地快照失败：%v", err, copyErr)
+		}
+		defer cleanup()
+		return scanHermesDBAt(ctx, local, path, age, max, add)
+	default:
+		return err
+	}
+}
+
+func scanHermesDBAt(ctx context.Context, databasePath, path string, age time.Duration, max int64, add func(Source) error) error {
+	u := &url.URL{Scheme: "file", Path: filepath.ToSlash(databasePath)}
 	db, err := sql.Open("sqlite", u.String()+"?mode=ro")
 	if err != nil {
 		return err
@@ -441,7 +487,7 @@ func scanHermesDB(ctx context.Context, path string, age time.Duration, max int64
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, "SELECT id,COALESCE(title,''),COALESCE(cwd,''),ended_at FROM sessions ORDER BY started_at")
 	if err != nil {
-		return fmt.Errorf("Hermes 数据库结构不兼容：%w", err)
+		return fmt.Errorf("读取 Hermes 会话列表失败：%w", err)
 	}
 	type session struct {
 		id, title, cwd string

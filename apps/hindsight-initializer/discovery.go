@@ -106,6 +106,32 @@ func agentFile(agent, base, path string) bool {
 		(agent == "codex" && parts[0] == "archived_sessions")
 }
 
+// Only descend into transcript storage inside an agent home. Profiles contain
+// independent Hermes homes; their memories and other files are still excluded.
+func agentHistoryPath(agent, base, path string, directory bool) bool {
+	rel, err := filepath.Rel(base, path)
+	if err != nil || !pathWithin(base, path) {
+		return false
+	}
+	if rel == "." {
+		return directory
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if agent == "hermes" && parts[0] == "profiles" {
+		if len(parts) <= 2 {
+			return directory
+		}
+		parts = parts[2:]
+	}
+	if agent == "hermes" && len(parts) == 1 && parts[0] == "state.db" {
+		return !directory
+	}
+	allowed := (agent == "claude" && parts[0] == "projects") ||
+		(agent != "claude" && parts[0] == "sessions") ||
+		(agent == "codex" && parts[0] == "archived_sessions")
+	return allowed && (directory || agentFile(agent, base, path))
+}
+
 // Discovery reads directory entries and metadata only, never source contents.
 func discoverSources(ctx context.Context, c Config, roots, excluded []string,
 	log func(string), progress func(Inventory, DiscoveryProgress)) (Inventory, error) {
@@ -175,6 +201,13 @@ func discoverSources(ctx context.Context, c Config, roots, excluded []string,
 				}
 			}
 			if entry.IsDir() {
+				if c.AgentHistoryOnly {
+					for base, agent := range agentRoots {
+						if pathWithin(base, path) && !agentHistoryPath(agent, base, path, true) {
+							return filepath.SkipDir
+						}
+					}
+				}
 				name := strings.ToLower(entry.Name())
 				agent := strings.TrimPrefix(name, ".")
 				if agent == "codex" || agent == "claude" || agent == "hermes" {
@@ -207,10 +240,13 @@ func discoverSources(ctx context.Context, c Config, roots, excluded []string,
 				}
 			}
 			if base != "" {
+				if c.AgentHistoryOnly && !agentHistoryPath(agent, base, path, false) {
+					return nil
+				}
 				if !agentFile(agent, base, path) {
 					return nil
 				}
-			} else if !supportedDocument(path) {
+			} else if c.AgentHistoryOnly || !supportedDocument(path) {
 				return nil
 			}
 			info, err := entry.Info()
@@ -280,7 +316,9 @@ func sortedDiscoveryRoots(c Config, volumes []DocumentVolume) []string {
 		add(volume.Path)
 	}
 	for _, path := range c.Roots {
-		add(path)
+		if !c.AgentHistoryOnly {
+			add(path)
+		}
 	}
 	return roots
 }
@@ -346,8 +384,19 @@ func extractDiscovered(ctx context.Context, c Config, inv Inventory, ids []strin
 			s.Status, s.Reason = "error", "来源不可访问或已被替换为符号链接"
 			extractErr = builder.add(s)
 		} else if s.Agent == "hermes" && filepath.Base(s.Path) == "state.db" {
+			var addErr error
 			extractErr = scanHermesDB(ctx, s.Path, time.Duration(c.IdleHours)*time.Hour,
-				int64(c.MaxFileMB)*1024*1024, builder.add)
+				int64(c.MaxFileMB)*1024*1024, func(s Source) error {
+					addErr = builder.add(s)
+					return addErr
+				})
+			if extractErr != nil && ctx.Err() == nil && addErr == nil {
+				// A source read failure must not discard or block other histories.
+				s.Status, s.Reason = "error", extractErr.Error()
+				log("跳过读取失败的来源：" + s.Path + "；" + s.Reason)
+				builder.reserved--
+				extractErr = builder.add(s)
+			}
 		} else {
 			s.Status, s.Reason = "", ""
 			info, err := os.Lstat(s.Path)
@@ -447,6 +496,7 @@ func (a *App) registerDiscovery(mux *http.ServeMux) {
 			lastSaved := time.Time{}
 			inv, scanErr := discoverSources(ctx, c, roots, []string{a.root}, a.log, func(inv Inventory, p DiscoveryProgress) {
 				a.publishDiscovery(inv, p)
+				reportProgress(ctx, "发现本地来源", p.Files, 0, p.Current, "篇来源")
 				if time.Since(lastSaved) >= time.Second {
 					if err := a.saveDiscovery(c, dir, inv); err == nil {
 						lastSaved = time.Now()
@@ -487,6 +537,7 @@ func (a *App) registerDiscovery(mux *http.ServeMux) {
 			result, extractErr := extractDiscovered(ctx, c, inv, req.IDs, dir, a.log,
 				func(partial Inventory, p DiscoveryProgress) {
 					a.publishDiscovery(partial, p)
+					reportProgress(ctx, "提取本地正文", p.Files, p.Visited, p.Current, "篇来源")
 					if time.Since(lastSaved) >= time.Second {
 						if err := a.saveDiscovery(c, dir, partial); err == nil {
 							lastSaved = time.Now()
@@ -500,6 +551,15 @@ func (a *App) registerDiscovery(mux *http.ServeMux) {
 			a.inventory = result
 			a.mu.Unlock()
 			a.log(fmt.Sprintf("提取完成：%d 篇待上传；未选择来源保持未提取", result.Ready))
+			failed := 0
+			for _, s := range result.Sources {
+				if s.Status == "error" {
+					failed++
+				}
+			}
+			if failed > 0 {
+				a.log(fmt.Sprintf("清单中 %d 个来源解析失败，已保留失败原因；其他已提取来源可继续处理", failed))
+			}
 			return extractErr
 		})
 		if err != nil {

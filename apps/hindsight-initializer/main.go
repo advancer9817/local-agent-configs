@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -24,25 +23,29 @@ import (
 var assets embed.FS
 
 type Job struct {
-	Kind   string   `json:"kind"`
-	Status string   `json:"status"`
-	Error  string   `json:"error,omitempty"`
-	Log    []string `json:"log"`
+	StartedAt  time.Time    `json:"started_at"`
+	FinishedAt *time.Time   `json:"finished_at,omitempty"`
+	Progress   TaskProgress `json:"progress"`
+	Kind       string       `json:"kind"`
+	Status     string       `json:"status"`
+	Error      string       `json:"error,omitempty"`
+	Log        []string     `json:"log"`
 }
 
 type App struct {
-	mu        sync.Mutex
-	root      string
-	cfg       Config
-	token     string
-	host      string
-	scanDir   string
-	inventory Inventory
-	products  []Product
-	discovery DiscoveryProgress
-	job       Job
-	cancel    context.CancelFunc
-	shutdown  func()
+	previousPageTokens []string
+	mu                 sync.Mutex
+	root               string
+	cfg                Config
+	token              string
+	host               string
+	scanDir            string
+	inventory          Inventory
+	products           []Product
+	discovery          DiscoveryProgress
+	job                Job
+	cancel             context.CancelFunc
+	shutdown           func()
 }
 
 func newApp(root string) (*App, error) {
@@ -50,7 +53,11 @@ func newApp(root string) (*App, error) {
 	if err != nil {
 		return nil, errors.New("无法读取本地初始化配置")
 	}
-	a := &App{root: root, cfg: c, token: randomToken(), job: Job{Status: "idle", Log: []string{}}, inventory: Inventory{Sources: []Source{}}, products: []Product{}}
+	pageTokens, err := localPageTokens(root)
+	if err != nil {
+		return nil, errors.New("无法读取本地页面授权")
+	}
+	a := &App{root: root, cfg: c, token: pageTokens.Token, previousPageTokens: pageTokens.Previous, job: Job{Status: "idle", Log: []string{}}, inventory: Inventory{Sources: []Source{}}, products: []Product{}}
 	var current struct {
 		Dir   string `json:"directory"`
 		Scope string `json:"scope_key"`
@@ -102,12 +109,17 @@ func (a *App) start(kind string, fn func(context.Context, Config) error) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
-	a.job = Job{Kind: kind, Status: "running", Log: []string{}}
+	ctx = withProgress(ctx, a.updateProgress)
+	ctx = context.WithValue(ctx, productsContextKey{}, func(ps []Product) { a.mu.Lock(); a.products = append([]Product{}, ps...); a.mu.Unlock() })
+	now := time.Now().UTC()
+	a.job = Job{Kind: kind, Status: "running", Log: []string{}, StartedAt: now, Progress: TaskProgress{Stage: taskLabel(kind), PhaseStart: now, UpdatedAt: now}}
 	cfg := a.cfg
 	go func() {
 		err := fn(ctx, cfg)
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		finished := time.Now().UTC()
+		a.job.FinishedAt = &finished
 		a.job.Status = "completed"
 		if err != nil {
 			a.job.Status = "failed"
@@ -275,16 +287,7 @@ func (a *App) handler() http.Handler {
 					filtered.Sources = append(filtered.Sources, s)
 				}
 			}
-			a.mu.Lock()
-			a.products = []Product{}
-			a.mu.Unlock()
-			if err := atomicJSON(filepath.Join(dir, "products.json"), []Product{}); err != nil {
-				return err
-			}
 			ps, err := compactInventory(ctx, c, filtered, dir, a.root, a.log)
-			a.mu.Lock()
-			a.products = ps
-			a.mu.Unlock()
 			if err != nil {
 				return err
 			}
@@ -424,21 +427,34 @@ func (a *App) handler() http.Handler {
 		respond(w, 200, map[string]bool{"opened": true})
 	})
 	static, _ := fs.Sub(assets, "web")
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		body, err := assets.ReadFile("web/index.html")
+		if err != nil {
+			http.Error(w, "Cannot load local page", 500)
+			return
+		}
+		// Same-origin HTML bootstraps the local UI even when forwarding changes
+		// its browser port and sessionStorage. API calls still require the token.
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		page := strings.Replace(string(body), "</head>", `<meta name="setup-session" content="`+a.token+`"></head>`, 1)
+		_, _ = w.Write([]byte(page))
+	})
 	mux.Handle("GET /", http.FileServer(http.FS(static)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-		if r.Host != a.host {
+		if r.Host != a.host && !loopbackAuthority(r.Host) {
 			http.Error(w, "Invalid Host", 403)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
-			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Setup-Token")), []byte(a.token)) != 1 {
+			if !a.validPageToken(r.Header.Get("X-Setup-Token")) {
 				respond(w, 403, map[string]string{"error": "本地页面授权失效，请使用程序新打开的页面"})
 				return
 			}
-			if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+a.host {
+			if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+a.host && !loopbackOrigin(origin) {
 				respond(w, 403, map[string]string{"error": "Origin rejected"})
 				return
 			}

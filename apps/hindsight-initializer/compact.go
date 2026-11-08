@@ -15,18 +15,19 @@ import (
 )
 
 type Product struct {
-	ID         string            `json:"id"`
-	Title      string            `json:"title"`
-	Chars      int               `json:"chars"`
-	Input      int               `json:"input_chars"`
-	SourceIDs  []string          `json:"source_ids"`
-	SHA        string            `json:"sha256"`
-	Status     string            `json:"status"`
-	Reason     string            `json:"reason,omitempty"`
-	Content    string            `json:"-"`
-	References map[string]Source `json:"source_map"`
-	JobID      string            `json:"job_id"`
-	Target     string            `json:"target"`
+	ID           string            `json:"id"`
+	Title        string            `json:"title"`
+	Chars        int               `json:"chars"`
+	Input        int               `json:"input_chars"`
+	SourceIDs    []string          `json:"source_ids"`
+	SHA          string            `json:"sha256"`
+	Status       string            `json:"status"`
+	Reason       string            `json:"reason,omitempty"`
+	Content      string            `json:"-"`
+	References   map[string]Source `json:"source_map"`
+	UploadStatus string            `json:"upload_status,omitempty"`
+	JobID        string            `json:"job_id"`
+	Target       string            `json:"target"`
 }
 
 type RemoteJob struct {
@@ -62,6 +63,7 @@ func waitIngest(ctx context.Context, c Config, id string, prepared bool) (Remote
 		if job.Status == "failed" || job.Status == "degraded" || job.Status == "cancelled" || job.Status == "skipped" {
 			return job, errors.New("服务端处理未完成：" + job.Stage + " " + job.Error)
 		}
+		reportDetail(ctx, "服务端："+job.Status+" / "+job.Stage, id)
 		if job.Status == "completed" || (prepared && job.Status == "prepared") {
 			return job, nil
 		}
@@ -96,12 +98,14 @@ func sessionProduct(ctx context.Context, c Config, sourceID string, s Source, ro
 		return Product{}, errors.New("本地暂存来源指纹不匹配，请重新扫描")
 	}
 	p := Product{
-		ID: hashText(s.ID + ":" + s.SHA), Status: "review_required", Target: strings.TrimRight(c.API, "/") + "/" + c.Bank,
+		ID: hashText(s.ID + ":" + s.SHA), Title: s.Title, Status: "review_required", Target: strings.TrimRight(c.API, "/") + "/" + c.Bank,
 		References: map[string]Source{"S1": s}, SourceIDs: append([]string{s.ID}, s.Aliases...), Input: s.Chars,
 	}
 	receipt := filepath.Join(sharedRoot, "remote-jobs", hashText(p.Target+"\x00"+p.ID)+".json")
 	var job RemoteJob
-	_ = readJSON(receipt, &job)
+	if err := resumeReceipt(ctx, c, receipt, &job); err != nil {
+		return p, err
+	}
 	if job.ID == "" {
 		sessionID := s.SessionID
 		if sessionID == "" {
@@ -132,6 +136,9 @@ func sessionProduct(ctx context.Context, c Config, sourceID string, s Source, ro
 		p.Reason = err.Error()
 		return p, nil
 	}
+	if job.Status == "completed" {
+		p.UploadStatus = "completed"
+	}
 	p.Content = job.Text
 	p.Title = s.Title
 	p.SHA, p.Chars, p.Status = hashText(job.Text), utf8.RuneCountInString(job.Text), "approved"
@@ -141,7 +148,7 @@ func sessionProduct(ctx context.Context, c Config, sourceID string, s Source, ro
 	return p, nil
 }
 
-func compactInventory(ctx context.Context, c Config, inv Inventory, root, sharedRoot string, log func(string)) ([]Product, error) {
+func compactInventorySerial(ctx context.Context, c Config, inv Inventory, root, sharedRoot string, log func(string)) ([]Product, error) {
 	if err := c.validate(true, false); err != nil {
 		return nil, err
 	}
@@ -168,26 +175,13 @@ func compactInventory(ctx context.Context, c Config, inv Inventory, root, shared
 	sort.Strings(keys)
 	products := []Product{}
 	target := strings.TrimRight(c.API, "/") + "/" + c.Bank
-	if len(sessions) > 0 {
-		var capabilities struct {
-			SessionPreview bool `json:"session_preview"`
-		}
-		if err = requestJSON(ctx, "GET", ingestURL(c, "/capabilities"), c.Token, nil, &capabilities); err != nil {
-			return products, err
-		}
-		if !capabilities.SessionPreview {
-			return products, errors.New("服务端不支持历史会话预览确认，请先升级服务端；未上传会话")
-		}
-	}
+
 	for _, source := range sessions {
 		p, err := sessionProduct(ctx, c, sourceID, source, root, sharedRoot, log)
 		if err != nil {
 			return products, err
 		}
 		products = append(products, p)
-		if err = atomicJSON(filepath.Join(root, "products.json"), products); err != nil {
-			return products, err
-		}
 		if ctx.Err() != nil {
 			return products, ctx.Err()
 		}
@@ -228,7 +222,9 @@ func compactInventory(ctx context.Context, c Config, inv Inventory, root, shared
 			}
 			receipt := filepath.Join(sharedRoot, "remote-jobs", hashText(target+"\x00"+p.ID)+".json")
 			var job RemoteJob
-			_ = readJSON(receipt, &job)
+			if err := resumeReceipt(ctx, c, receipt, &job); err != nil {
+				return products, err
+			}
 			if job.ID == "" {
 				log(fmt.Sprintf("上传 %d 个来源至服务端准备区", len(batch)))
 				err = requestJSON(ctx, "POST", ingestURL(c, "/archives"), c.Token,
@@ -246,6 +242,9 @@ func compactInventory(ctx context.Context, c Config, inv Inventory, root, shared
 			p.JobID = job.ID
 			job, err = waitIngest(ctx, c, job.ID, true)
 			if err == nil {
+				if job.Status == "completed" {
+					p.UploadStatus = "completed"
+				}
 				p.Content = job.Text
 				p.Title = strings.TrimSpace(strings.TrimPrefix(strings.SplitN(job.Text, "\n", 2)[0], "#"))
 				p.SHA, p.Chars, p.Status = hashText(job.Text), utf8.RuneCountInString(job.Text), "approved"
@@ -256,9 +255,6 @@ func compactInventory(ctx context.Context, c Config, inv Inventory, root, shared
 				p.Reason = err.Error()
 			}
 			products = append(products, p)
-			if err = atomicJSON(filepath.Join(root, "products.json"), products); err != nil {
-				return products, err
-			}
 			if ctx.Err() != nil {
 				return products, ctx.Err()
 			}

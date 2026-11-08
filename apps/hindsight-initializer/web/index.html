@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Hindsight · 初始化与接入</title>
   <link rel="icon" href="/brand.png">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=20261108-scope-layout">
   <script src="/lucide.js" defer></script>
-  <script src="/app.js" defer></script>
+  <script src="/app.js?v=20261108-agent-history" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -24,6 +24,15 @@
     <main>
       <section id="connection" class="view">
         <div class="section-heading"><div><p class="eyebrow">CONNECTION</p><h1>连接与认证</h1></div><span id="platform" class="badge">本地客户端</span></div>
+        <section id="task-progress" class="task-progress" aria-label="任务进度" aria-live="polite" hidden>
+          <i data-lucide="radar" aria-hidden="true"></i>
+          <div class="task-progress-body">
+            <div class="task-progress-heading"><strong id="progress-stage"></strong><span id="progress-count"></span></div>
+            <div id="progress-current" class="task-progress-current"></div>
+            <div class="task-progress-meta"><span id="progress-detail"></span><span id="progress-time"></span></div>
+            <progress id="progress-bar" aria-label="任务完成进度"></progress>
+          </div>
+        </section>
         <form id="connection-form">
           <h2><i data-lucide="server"></i>Hindsight 远端</h2>
           <div class="fields">
@@ -45,13 +54,20 @@
         </div>
         <div id="discovery-directory" class="root-item" hidden><input id="discovery-path" aria-label="智能扫描目录" placeholder="目录绝对路径"><button id="browse-discovery" class="icon" title="选择扫描目录" aria-label="选择扫描目录"><i data-lucide="folder-open"></i></button></div>
         <div id="discovery-volumes" class="volume-list"></div>
-        <h2><i data-lucide="messages-square"></i>智能体历史会话</h2>
+        <div class="heading-row agent-scope-heading">
+          <h2><i data-lucide="messages-square"></i>智能体历史会话</h2>
+          <label class="history-only" title="仅提取已启用智能体的会话，含归档和 Hermes profiles；跳过普通文档与记忆文件。"><input id="agent-history-only" type="checkbox" aria-describedby="history-only-note">只选智能体历史对话</label>
+        </div>
+        <p id="history-only-note" class="muted history-only-note">包含归档会话；勾选后跳过文档和记忆文件。</p>
         <div id="agent-list" class="agent-list"></div>
+        <fieldset id="document-scope" class="document-scope">
         <div class="heading-row"><h2><i data-lucide="folders"></i>本地文档目录</h2><button id="add-root" class="secondary compact"><i data-lucide="folder-plus"></i>添加目录</button></div>
         <div id="roots"></div>
         <div id="roots-empty" class="empty-inline"><i data-lucide="folder-open"></i>尚未选择文档目录</div>
+        </fieldset>
         <div class="fields divided">
           <label>排除最近修改（小时）<input id="idle-hours" type="number" min="1" max="8760"></label>
+          <label>上传并发数<input id="upload-concurrency" type="number" min="1" max="8" value="3"></label>
           <label>单文件大小上限（MB）<input id="max-size" type="number" min="1" max="100"></label>
         </div>
         <p class="muted policy"><i data-lucide="shield"></i>跳过凭据、配置、备份、依赖目录和符号链接。PDF 与含嵌入二进制的 Office 须先提供安全文本副本。</p>

@@ -6,8 +6,9 @@ const os = require('node:os');
 const http = require('node:http');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-let testProcess, testBrowser, testMock;
+let testProcess, testBrowser, testMock, releasePreparation;
 async function cleanup() {
+  if(releasePreparation)releasePreparation();
   if (testBrowser) await testBrowser.close();
   if (testMock) await new Promise(resolve => testMock.close(resolve));
   if (testProcess && testProcess.exitCode === null) {
@@ -36,6 +37,7 @@ async function cleanup() {
     {type:'response_item',payload:{role:'assistant',content:'助手报告文档已交付；实际部署仍待验证。'}},
   ].map(row=>JSON.stringify(row)).join('\n'));
   await fs.utimes(transcript,old,old);
+  const preparationGate=new Promise(resolve=>{releasePreparation=resolve;});
   const documents = new Map();
   let uploads = 0, preparations = 0;
   const completed = new Set();
@@ -67,6 +69,7 @@ async function cleanup() {
       uploads++;completed.add(id);json({job_id:id,status:'retaining'});return;
     }
     if(req.url.includes('/jobs/fixture-')){
+      await preparationGate;
       const id=req.url.split('/jobs/')[1].split('?')[0];
       const text=id==='fixture-session'?'# 历史会话\n用户要求保留原始要求，数据库迁移尚未完成；助手报告文档已交付，实际部署仍待验证。':'# 项目历史决策与迁移待办\n历史记录中的数据库迁移尚未完成。 [S1]';
       json({job_id:id,status:completed.has(id)?'completed':'prepared',refined_text:text});return;
@@ -96,7 +99,7 @@ async function cleanup() {
     const state = path.join(fixture, 'app-state');
     launcherPath = path.join(state, 'launcher.json');
     testProcess = spawn(process.env.SETUP_BINARY, ['--no-browser', '--listen', '127.0.0.1:0', '--data-dir', state],
-      {stdio: 'ignore', env: {...process.env, HOME: fixture, USERPROFILE: fixture}});
+      {stdio: 'ignore', env: {...process.env, HOME: fixture, USERPROFILE: fixture, CODEX_HOME:'', CLAUDE_CONFIG_DIR:'', HERMES_HOME:''}});
     let startupError;
     testProcess.on('error', error => { startupError = error; });
     const deadline = Date.now() + 15000;
@@ -118,6 +121,12 @@ async function cleanup() {
   await page.locator('[name=bank_id]').waitFor();
   await page.waitForFunction(()=>document.querySelector('[name=bank_id]').value.length>0);
   assert.equal(await page.locator('[name=bank_id]').inputValue(),'agent-memory');
+  const fixtureKey=launcher.url.split('#')[1];
+  await page.evaluate(()=>sessionStorage.setItem('setup-key','stale-fixture-key'));
+  await page.evaluate(token=>location.hash=token,fixtureKey);
+  await page.waitForFunction(token=>sessionStorage.getItem('setup-key')===token,fixtureKey);
+  const recoveredStatus=await page.evaluate(async()=>{const response=await fetch('/api/state',{headers:{'X-Setup-Token':sessionStorage.getItem('setup-key')}});return response.status;});
+  assert.equal(recoveredStatus,200,'opening a new authorization URL in the same tab must recover its API access');
   await page.screenshot({path:path.join(output,'01-connection-desktop.png'),fullPage:true});
   await page.locator('[name=api_url]').fill(mockURL);
   await page.locator('[name=mcp_token]').fill('fixture-token');
@@ -139,6 +148,21 @@ async function cleanup() {
   await page.locator('#folder-go').click();
   await page.waitForFunction(p=>document.querySelector('#folder-address').value===p,docs);
   await page.locator('#folder-select').click();
+  await page.locator('#agent-history-only').check();
+  assert.equal(await page.locator('#add-root').isDisabled(),true);
+  await page.locator('#save-sources').click();
+  await page.waitForFunction(()=>document.querySelector('#toast').textContent==='提取范围已保存');
+  await page.reload();
+  await page.locator('[data-step="sources"]').click();
+  await page.locator('#agent-history-only').waitFor({state:'visible'});
+  assert.equal(await page.locator('#agent-history-only').isChecked(),true);
+  assert.equal(await page.locator('#roots input').first().inputValue(),docs);
+  await page.locator('#scan').click();
+  await page.waitForFunction(()=>document.querySelector('#metric-ready').textContent==='1');
+  assert.equal(await page.locator('#source-rows tr').count(),1);
+  await page.locator('[data-step="sources"]').click();
+  await page.locator('#agent-history-only').uncheck();
+  assert.equal(await page.locator('#add-root').isEnabled(),true);
   await page.screenshot({path:path.join(output,'02-sources-desktop.png'),fullPage:true});
   await page.locator('#scan').click();
   await page.waitForFunction(()=>document.querySelector('#metric-ready').textContent==='2');
@@ -151,6 +175,11 @@ async function cleanup() {
   await page.locator('#preview-dialog .close-dialog').click();
   await page.screenshot({path:path.join(output,'03-inventory-desktop.png'),fullPage:true});
   await page.locator('#compact').click();
+  await page.waitForFunction(()=>document.querySelector('#task-progress').getAttribute('aria-busy')==='true' && document.querySelector('#progress-count').textContent.includes('/ 2'));
+  assert.ok((await page.locator('#progress-count').textContent()).includes('/ 2'));
+  assert.equal(preparations,2,'both preparation jobs must start before either finishes');
+  await page.screenshot({path:path.join(output,'07-processing-progress-desktop.png'),fullPage:true});
+  releasePreparation();
   await page.waitForFunction(()=>document.querySelector('#metric-approved').textContent==='2');
   assert.equal(uploads,0,'neither sessions nor documents may be retained before confirmation');
   assert.equal(preparations,2);
@@ -164,10 +193,11 @@ async function cleanup() {
   await page.locator('#upload').click();
   await page.waitForFunction(()=>document.querySelector('#logs').textContent.includes('成品已确认落库'));
   assert.equal(uploads,2);
-  await page.waitForFunction(()=>!document.querySelector('#upload').disabled);
-  await page.locator('#upload').click();
-  await page.waitForFunction(()=>document.querySelector('#logs').textContent.includes('成品已确认落库'));
-  assert.equal(uploads,2);
+  await page.waitForFunction(()=>document.querySelector('#job-badge').textContent==='完成');
+  assert.equal(await page.locator('#upload').isDisabled(),true,'completed products must not be submitted again');
+  assert.equal(await page.locator('#metric-approved').textContent(),'2','completed products remain verified');
+  assert.ok((await page.locator('#progress-count').textContent()).includes('100%'));
+  assert.equal(await page.locator('#task-progress').isVisible(),true);
   await page.screenshot({path:path.join(output,'05-completed-desktop.png'),fullPage:true});
   const discoveryRoot=path.join(fixture,'discovery-fixture');
   await fs.mkdir(path.join(discoveryRoot,'other-user','.codex','sessions'),{recursive:true});

@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const names = { codex: 'Codex', claude: 'Claude Code', hermes: 'Hermes', document: '文档' };
 const statusNames = { discovered:'待提取', ready:'待处理', active:'活跃', skipped:'跳过', duplicate:'重复', error:'解析失败', approved:'已核验', review_required:'待复核', no_gain:'无收益' };
 const jobNames = {idle:'待命', running:'执行中', completed:'完成', failed:'失败', cancelled:'已取消'};
-let key = location.hash.slice(1);
+let key = document.querySelector('meta[name="setup-session"]')?.content || location.hash.slice(1);
 if (key) {sessionStorage.setItem('setup-key',key);history.replaceState(null,'',location.pathname);}
 else key = sessionStorage.getItem('setup-key') || '';
 let state, selected=new Set(), loaded=false, lastInventory='',lastProducts='',tab='sources', toastTimer, browseTarget, folderParent, busy=false;
@@ -31,6 +31,7 @@ async function guarded(fn){try{await fn();}catch(err){toast(err.message);}}
 function step(id){
   document.querySelectorAll('.view').forEach(e=>e.hidden=e.id!==id);
   document.querySelectorAll('.step').forEach(e=>e.classList.toggle('active',e.dataset.step===id));
+  $(id).querySelector('.section-heading').after($('task-progress'));
 }
 document.querySelectorAll('.step').forEach(e=>e.onclick=()=>step(e.dataset.step));
 function button(name,title,fn){
@@ -43,9 +44,12 @@ function addRoot(value=''){
   $('roots').append(row);$('roots-empty').hidden=true;icons();return input;
 }
 function buildConfig(c){
+	$('agent-history-only').checked=!!c.agent_history_only;
+	updateDocumentScope();
   const form=$('connection-form');
   ['api_url','bank_id'].forEach(name=>form.elements[name].value=c[name] || '');
   form.elements.mcp_token.placeholder=c.has_token?'已保存，留空保持不变':'输入 Bearer Token';
+  $('upload-concurrency').value=c.upload_concurrency || 3;
   $('idle-hours').value=c.idle_hours;$('max-size').value=c.max_file_mb;
   $('agent-list').replaceChildren();
   ['codex','claude','hermes'].forEach(name=>{
@@ -65,9 +69,11 @@ function configDraft(){
   const f=$('connection-form'),agents={};
   document.querySelectorAll('.agent').forEach(row=>agents[row.dataset.agent]={enabled:row.querySelector('[type=checkbox]').checked,path:row.querySelector('[type=text]').value.trim()});
   return {
+    agent_history_only:$('agent-history-only').checked,
     api_url:f.elements.api_url.value.trim().replace(/\/+$/,''),
     bank_id:f.elements.bank_id.value.trim(),mcp_token:f.elements.mcp_token.value,
     agents,document_roots:Array.from($('roots').querySelectorAll('input')).map(e=>e.value.trim()).filter(Boolean),
+    upload_concurrency:Number($('upload-concurrency').value),
     idle_hours:Number($('idle-hours').value),max_file_mb:Number($('max-size').value)
   };
 }
@@ -131,14 +137,15 @@ function renderProducts(){
     const tr=document.createElement('tr'),tds=Array.from({length:4},()=>document.createElement('td'));
     const title=document.createElement('b');title.textContent=p.title || '未通过核验的归档组';
     const sub=document.createElement('small');sub.textContent=p.reason || fmt(p.source_ids.length)+' 个来源';tds[0].append(title,sub);
-    tds[1].textContent=fmt(p.input_chars)+' → '+fmt(p.chars);tds[2].append(badge(p.status));
+    tds[1].textContent=fmt(p.input_chars)+' → '+fmt(p.chars);tds[2].append(badge(p.upload_status || p.status));
     if(p.sha256)tds[3].append(button('file-text','预览精简成品',()=>preview(p.id,'product',p.title)));
     tds.forEach(e=>tr.append(e));$('product-rows').append(tr);
   }
   const approved=products.filter(p=>p.status==='approved');
+  const pending=approved.filter(p=>p.upload_status!=='completed');
   $('product-count').textContent=fmt(products.length);$('metric-approved').textContent=fmt(approved.length);
   $('metric-output').textContent=fmt(approved.reduce((n,p)=>n+p.chars,0));$('product-empty').hidden=visible.length>0;
-  $('upload').disabled=busy || !approved.length || !$('confirm-upload').checked;
+  $('upload').disabled=busy || !pending.length || !$('confirm-upload').checked;
   icons();
 }
 function switchTab(which){
@@ -160,6 +167,36 @@ function renderClients(){
   icons();
 }
 let jobVersion='';
+function duration(seconds){
+  const value=Math.max(0,Math.floor(seconds || 0));
+  return value<60?value+' 秒':value<3600?Math.floor(value/60)+' 分 '+value%60+' 秒':Math.floor(value/3600)+' 小时 '+Math.floor(value%3600/60)+' 分';
+}
+function renderProgress(){
+  if(!state)return;
+  const j=state.job || {},p=j.progress || {},running=j.status==='running',known=p.total>0;
+  $('task-progress').hidden=!j.kind;
+  $('task-progress').setAttribute('aria-busy',String(running));
+  $('task-progress').dataset.status=j.status || '';
+  $('progress-stage').textContent=(j.kind==='discover'?'已发现 '+fmt(p.completed)+' 个文档':(p.stage || '任务'))+' · '+jobStatus(j);
+  const done=Math.min(p.completed || 0,p.total || Infinity);
+  $('progress-count').textContent=known?fmt(done)+' / '+fmt(p.total)+' '+(p.unit || '')+' · '+Math.floor(done/p.total*100)+'%':(p.completed?('已处理 '+fmt(p.completed)+' '+(p.unit || '')+' · '):'')+(running?'总量未确定':(jobNames[j.status] || ''));
+  const bar=$('progress-bar');
+  if(known){bar.max=p.total;bar.value=done;}else if(running){bar.removeAttribute('value');}else{bar.max=1;bar.value=j.status==='completed'?1:0;}
+  $('progress-detail').textContent=(p.detail || (running?(known?'逐项处理，完成结果会保存到本机':'统计范围或等待处理，暂无法估算剩余时间'):'本地结果已保留'))+(p.waiting?' · '+p.waiting:'');
+  const now=j.finished_at?Date.parse(j.finished_at):Date.now(),start=Date.parse(j.started_at || '');
+  const elapsed=Number.isFinite(start)?Math.max(0,(now-start)/1000):0;
+  let estimate='';
+  if(running && known && done>=3 && done<p.total){
+    const phaseStart=Date.parse(p.phase_started_at || j.started_at),phaseElapsed=(Date.now()-phaseStart)/1000;
+    if(phaseElapsed>=2)estimate=' · 预计剩余 '+duration(phaseElapsed/done*(p.total-done));
+  }
+  $('progress-time').textContent='已用 '+duration(elapsed)+(running?(estimate || ' · 剩余时间估算中'):'');
+  $('progress-current').textContent=p.current || '';$('progress-current').title=p.current || '';
+}
+function jobStatus(j){
+  const active={discover:'扫描中',catalog:'扫描中',scan:'提取中',compact:'服务端处理中',upload:'入库中',extract:'提取中',test:'连接测试中',install:'配置中',restore:'恢复中'};
+  return j.status==='running'?(active[j.kind] || '处理中'):(jobNames[j.status] || j.status || '待命');
+}
 function renderJob(){
   const j=state.job,wasBusy=busy;busy=j.status==='running';
   const next=badge(j.status);next.id='job-badge';$('job-badge').replaceWith(next);
@@ -172,7 +209,8 @@ function renderJob(){
     if(!(j.log || []).length){const p=document.createElement('p');p.className='log-placeholder';p.textContent=busy?'任务启动中…':'暂无执行记录';$('logs').append(p);}
     $('logs').scrollTop=$('logs').scrollHeight;
   }
-  ['scan','rescan','discover','test-model','test-remote','install','restore','save-sources'].forEach(id=>$(id).disabled=busy);
+  ['scan','rescan','discover','test-model','test-remote','install','restore','save-sources','agent-history-only'].forEach(id=>$(id).disabled=busy);
+  updateDocumentScope();
   const p=state.discovery || {},show=['discover','extract'].includes(j.kind);
   $('discovery-progress').hidden=!show;
   if(show){
@@ -187,39 +225,45 @@ function renderJob(){
   }
   $('connection-form').querySelector('[type=submit]').disabled=busy;
   if(wasBusy!==busy)renderSources();
-  renderSelection();renderProducts();
+  renderProgress();renderSelection();renderProducts();
 }
+let refreshing=false;
 async function refresh(){
-  const previous=state && state.job;
-  const next=await api('state');state=next;
-  if(!loaded){
-    buildConfig(state.config);$('platform').textContent=state.os==='windows'?'Windows':'Linux / Web';
-    $('credential-note').textContent=state.os==='windows'?'凭据由 Windows DPAPI 加密保存在本机':'凭据保存在本机，文件权限 0600';
-    loaded=true;renderClients();
-    api('document-volumes').then(result=>{
-      $('discovery-volumes').textContent=(result.volumes || []).map(v=>v.name+' '+v.path).join(' · ');
-    }).catch(()=>{});
+  if(refreshing)return;
+  refreshing=true;
+  try {
+    const previous=state && state.job;
+    const next=await api('state');state=next;
+    if(!loaded){
+      buildConfig(state.config);$('platform').textContent=state.os==='windows'?'Windows':'Linux / Web';
+      $('credential-note').textContent=state.os==='windows'?'凭据由 Windows DPAPI 加密保存在本机':'凭据保存在本机，文件权限 0600';
+      loaded=true;renderClients();
+      api('document-volumes').then(result=>{
+        $('discovery-volumes').textContent=(result.volumes || []).map(v=>v.name+' '+v.path).join(' · ');
+      }).catch(()=>{});
+    }
+    const inv=JSON.stringify(state.inventory);
+    if(inv!==lastInventory){
+      const newCatalog=(previous && previous.kind!==next.job.kind && next.job.kind==='discover') || !lastInventory;
+      const available=(state.inventory.sources || []).filter(selectable);
+      const oldIDs=new Set(JSON.parse(lastInventory || '{"sources":[]}').sources.map(s=>s.id));
+      lastInventory=inv;
+      selected=new Set(available.filter(s=>newCatalog || selected.has(s.id) || !oldIDs.has(s.id)).map(s=>s.id));
+      $('confirm-source-upload').checked=false;$('confirm-upload').checked=false;
+      renderSources();
+    }
+    const ps=JSON.stringify(state.products);
+    if(ps!==lastProducts){lastProducts=ps;renderProducts();}
+    renderJob();
+    if(previous && previous.status==='running' && next.job.status!=='running'){
+      if(next.job.status==='completed'){
+        if(next.job.kind==='compact'){switchTab('products');step('archive');}
+        if(['scan','discover','extract'].includes(next.job.kind)){switchTab('sources');step('archive');}
+        toast('任务完成');
+      } else if(next.job.status==='failed')toast(next.job.error || '任务失败');
+    }
   }
-  const inv=JSON.stringify(state.inventory);
-  if(inv!==lastInventory){
-    const newCatalog=(previous && previous.kind!==next.job.kind && next.job.kind==='discover') || !lastInventory;
-    const available=(state.inventory.sources || []).filter(selectable);
-    const oldIDs=new Set(JSON.parse(lastInventory || '{"sources":[]}').sources.map(s=>s.id));
-    lastInventory=inv;
-    selected=new Set(available.filter(s=>newCatalog || selected.has(s.id) || !oldIDs.has(s.id)).map(s=>s.id));
-    $('confirm-source-upload').checked=false;$('confirm-upload').checked=false;
-    renderSources();
-  }
-  const ps=JSON.stringify(state.products);
-  if(ps!==lastProducts){lastProducts=ps;renderProducts();}
-  renderJob();
-  if(previous && previous.status==='running' && next.job.status!=='running'){
-    if(next.job.status==='completed'){
-      if(next.job.kind==='compact'){switchTab('products');step('archive');}
-      if(['scan','discover','extract'].includes(next.job.kind)){switchTab('sources');step('archive');}
-      toast('任务完成');
-    } else if(next.job.status==='failed')toast(next.job.error || '任务失败');
-  }
+  finally {refreshing=false;}
 }
 async function start(path,data={}){
   await api(path,data);await refresh();
@@ -250,6 +294,10 @@ $('connection-form').onsubmit=(e)=>{e.preventDefault();guarded(async()=>{await s
 $('save-sources').onclick=()=>guarded(async()=>{await save();toast('提取范围已保存');});
 $('test-remote').onclick=()=>guarded(async()=>{await save();await start('test',{kind:'remote'});});
 $('test-model').onclick=()=>guarded(async()=>{await save();await start('test',{kind:'model'});});
+function updateDocumentScope(){
+  $('document-scope').disabled=busy || $('agent-history-only').checked;
+}
+$('agent-history-only').onchange=updateDocumentScope;
 $('add-root').onclick=()=>{const input=addRoot();browse(input);};
 $('scan').onclick=()=>guarded(scan);$('rescan').onclick=()=>guarded(scan);
 $('discover').onclick=()=>guarded(async()=>{
@@ -283,6 +331,13 @@ document.querySelectorAll('.close-dialog').forEach(b=>b.onclick=()=>b.closest('d
 $('folder-up').onclick=()=>guarded(()=>loadFolder(folderParent));$('folder-go').onclick=()=>guarded(()=>loadFolder($('folder-address').value));
 $('folder-address').onkeydown=(e)=>{if(e.key==='Enter'){e.preventDefault();guarded(()=>loadFolder(e.target.value));}};
 $('folder-select').onclick=()=>{if(browseTarget)browseTarget.value=$('folder-address').value;$('browse-dialog').close();};
+window.addEventListener('hashchange',()=>{
+  const next=location.hash.slice(1);
+  if(!next)return;
+  key=next;sessionStorage.setItem('setup-key',key);
+  history.replaceState(null,'',location.pathname+location.search);
+  guarded(refresh);
+});
 icons();
 guarded(refresh);
 setInterval(()=>refresh().catch(()=>{}),1500);
