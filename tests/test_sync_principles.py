@@ -236,6 +236,13 @@ class CliTest(unittest.TestCase):
         self.assertEqual(conn, self.home / '.config/hindsight/connection.json')
         self.assertIn('规则一', self.targets['claude'].read_text(encoding='utf-8'))
 
+    def test_only_limits_targets(self):
+        code, _ = self.run_main('--env', 't', '--apply', '--only', 'codex')
+        self.assertEqual(code, 0)
+        self.assertTrue(self.targets['codex'].exists())
+        self.assertFalse(self.targets['claude'].exists())
+        self.assertFalse(self.targets['hermes'].exists())
+
     def test_preserves_mode(self):
         path = self.targets['claude']
         path.parent.mkdir(parents=True)

@@ -188,6 +188,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument('--check', action='store_true', help='只检查漂移，不写入')
     parser.add_argument('--force', action='store_true', help='覆盖被手改过的约束块')
     parser.add_argument('--hindsight', action='store_true', help='同步 core/AGENTS.md 到 Hindsight')
+    parser.add_argument('--only', choices=('claude', 'codex', 'hermes'),
+                        help='只处理一个工具（恢复单个工具配置时使用）')
     return parser.parse_args(argv)
 
 
@@ -204,7 +206,7 @@ def main(argv: list[str] | None = None, repo: Path = REPO) -> int:
         return 1 if problems else 0
     state = load_state(state_dir)
     changes = [plan_change(name, path, block, state['targets'].get(name), args.force)
-               for name, path in targets(home).items()]
+               for name, path in targets(home).items() if args.only in (None, name)]
     for change in changes:
         if change.problem:
             print(f'[{change.name}] {change.problem}：{change.path}')
