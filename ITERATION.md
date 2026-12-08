@@ -1770,3 +1770,12 @@ git -C /home/advancer/project/local-agent-configs status
 - `~/AGENTS.md` 与各工具指令文件中的 Hindsight 段重复加载。
 - 仓库 hook 中的 IP 白名单已过时。
 - `codex exec` 结束时有 3 个 Stop hook 报 Failed，原因未排查。
+
+### 审查修复（同日）
+- 独立审查（新上下文）报告 0 个 Critical、4 个 Important，已全部修复，每项都先写失败测试：
+  - CRLF 文件写入后块外换行保持不变（新插入的约束块本身用 LF）；
+  - Hindsight 连接或查询失败时一律返回 2 并记日志，不再凭本地 state 报"已是最新"；
+  - MCP 工具返回 `isError` 时按失败处理（实测 not found 时 `isError=False`，不受影响）；
+  - `restore_configs.py --target` 指向自定义目录时不自动填充约束块，避免改写 HOME 下的真实文件。
+- 验证：tests 下三个模块共 38 项、`test_portable_configs` 7 项全部通过；本机 `--check` 返回 0，`--hindsight` 返回 0（已是最新）。
+- 10 条 Minor 暂缓，记在执行记录中（如第二次 `--apply` 仍会重写 state.json、符号链接目标会被替换成普通文件、BOM 处理、restore 不传递同步失败的退出码等）。
