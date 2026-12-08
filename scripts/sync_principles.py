@@ -96,6 +96,14 @@ def save_state(state_dir: Path, state: dict) -> None:
     atomic_write(state_dir / 'state.json', json.dumps(state, ensure_ascii=False, indent=2) + '\n')
 
 
+def read_raw(path: Path) -> str:
+    """按原样读取（不把 CRLF 转成 LF），保证块外内容写回后逐字节不变。"""
+    if not path.exists():
+        return ''
+    with path.open(encoding='utf-8', newline='') as handle:
+        return handle.read()
+
+
 def atomic_write(path: Path, text: str) -> None:
     mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,7 +124,7 @@ class Change:
 
 
 def plan_change(name: str, path: Path, block: str, recorded: str | None, force: bool) -> Change:
-    old = path.read_text(encoding='utf-8') if path.exists() else ''
+    old = read_raw(path)
     try:
         current = block_of(old)
         new = put_block(old, block)

@@ -118,6 +118,36 @@ class HindsightSyncTest(unittest.TestCase):
         self.assertEqual(len(self.log_lines()), 1)
         self.assertIn('hindsight-sync.log', output)
 
+    def test_unreachable_is_failure_even_when_state_matches(self):
+        self.state_dir.mkdir(parents=True)
+        (self.state_dir / 'state.json').write_text(json.dumps({'targets': {}, 'hindsight': SHA}))
+        code, output = self.run_sync(Recorder(fail=OSError('connection refused')))
+        self.assertEqual(code, 2)
+        self.assertEqual(len(self.log_lines()), 1)
+        self.assertNotIn('已是最新', output)
+
+
+class McpCallTest(unittest.TestCase):
+    def call_with(self, final):
+        from unittest import mock
+        conn = Path(tempfile.mkdtemp()) / 'connection.json'
+        conn.write_text(json.dumps({'mcp_url': 'http://127.0.0.1:9/', 'mcp_token': TOKEN}))
+        replies = iter([{'result': {}}, {}, final])
+        with mock.patch.object(ph, '_post', side_effect=lambda *a: next(replies)):
+            return ph.mcp_call('retain', {}, conn)
+
+    def test_tool_is_error_raises(self):
+        final = {'result': {'isError': True,
+                            'content': [{'type': 'text', 'text': 'Error executing tool retain: bad'}]}}
+        with self.assertRaises(RuntimeError):
+            self.call_with(final)
+
+    def test_not_found_payload_is_returned(self):
+        # 2026-12-08 实测：not found 时 isError=False，错误放在 JSON 文本里
+        text = json.dumps({'error': "Document 'x' not found"})
+        final = {'result': {'isError': False, 'content': [{'type': 'text', 'text': text}]}}
+        self.assertEqual(self.call_with(final), {'error': "Document 'x' not found"})
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

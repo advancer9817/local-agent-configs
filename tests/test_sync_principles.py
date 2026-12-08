@@ -243,6 +243,17 @@ class CliTest(unittest.TestCase):
         self.assertFalse(self.targets['claude'].exists())
         self.assertFalse(self.targets['hermes'].exists())
 
+    def test_apply_keeps_crlf_outside_block(self):
+        path = self.targets['hermes']
+        path.parent.mkdir(parents=True)
+        original = (HINDSIGHT + '\n\n# 人设\n').replace('\n', '\r\n')
+        path.write_bytes(original.encode('utf-8'))
+        self.run_main('--env', 't', '--apply', '--only', 'hermes')
+        data = path.read_bytes().decode('utf-8')
+        self.assertEqual(data.count('\r\n'), original.count('\r\n'))
+        self.assertTrue(data.endswith('\r\n# 人设\r\n'))
+        self.assertEqual(self.run_main('--apply', '--only', 'hermes')[0], 0)
+
     def test_preserves_mode(self):
         path = self.targets['claude']
         path.parent.mkdir(parents=True)

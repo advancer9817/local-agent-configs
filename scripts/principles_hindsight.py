@@ -54,6 +54,9 @@ def mcp_call(tool: str, args: dict, conn_path: Path, timeout: int = 35) -> dict:
         raise RuntimeError(f'MCP 调用 {tool} 失败')
     content = result.get('result', {}).get('content', [])
     text = '\n'.join(x.get('text', '') for x in content if x.get('type') == 'text')
+    if result.get('result', {}).get('isError'):
+        # 工具层失败；not found 时服务端 isError=False（2026-12-08 实测），不受影响
+        raise RuntimeError(f'MCP 工具 {tool} 报错：{text[:200]}')
     try:
         value = json.loads(text)
     except ValueError:
@@ -88,10 +91,8 @@ def _log_failure(state_dir: Path, conn_path: Path, error: Exception) -> Path:
 
 
 def _needs_upload(sha: str, state: dict, conn_path: Path, call) -> bool:
-    try:
-        document = call('get_document', {'document_id': DOCUMENT_ID}, conn_path)
-    except Exception:  # 查询失败不致命：退回本地记录判断
-        document = {}
+    # 连接或协议失败直接抛出，由调用方记录并返回非 0；只有服务端答复但缺 sha 时才看本地记录
+    document = call('get_document', {'document_id': DOCUMENT_ID}, conn_path)
     error = str(document.get('error') or '')
     if 'not found' in error.lower():
         return True

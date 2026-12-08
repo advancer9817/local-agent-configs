@@ -99,12 +99,16 @@ def restore(agent, home, target):
                       'restored_files': len(changed), 'backup': str(backup),
                       'secrets_restored': False}, ensure_ascii=False))
     print('Sanitized templates only: configure credentials and install missing optional plugins separately.')
-    fill_principles(agent, home)
+    fill_principles(agent, home, target)
     return changed
 
 
-def fill_principles(agent, home):
+def fill_principles(agent, home, target):
     """恢复出的指令文件只带空约束块；已知本机环境时立即用 core/ 填充。"""
+    if target != home / ('.' + agent):
+        # sync_principles 只认 <home>/.<agent>；自定义目标不填充，免得改写 HOME 下的真实文件
+        print('约束块留空：自定义 --target 不自动填充')
+        return
     try:
         sync_principles.resolve_env(None, home / '.config/personal-principles', REPO / 'core/env')
     except SystemExit:

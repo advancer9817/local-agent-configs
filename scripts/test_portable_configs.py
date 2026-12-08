@@ -63,6 +63,19 @@ class PortableConfigsTest(unittest.TestCase):
     def test_codex_mirror_keeps_direct_connect_line(self):
         self.assertIn('不启用 SSH 回环转发', (REPO / 'codex/AGENTS.md').read_text(encoding='utf-8'))
 
+    def test_restore_to_custom_target_leaves_home_untouched(self):
+        base = Path(tempfile.mkdtemp(prefix='config-target-test-'))
+        home, target = base / 'home', base / 'elsewhere'
+        (home / '.config/personal-principles').mkdir(parents=True)
+        (home / '.config/personal-principles/env').write_text('wsl\n')
+        result = subprocess.run([sys.executable, str(REPO / 'scripts/restore_configs.py'), 'codex',
+                                 '--home', str(home), '--target', str(target)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((home / '.codex/AGENTS.md').exists())
+        self.assertEqual(block_of((target / 'AGENTS.md').read_text(encoding='utf-8')), EMPTY_BLOCK)
+        self.assertIn('约束块留空', result.stdout)
+
     def test_restore_from_other_directory(self):
         scratch = Path(os.environ.get('TMPDIR', str(Path.home() / '.hermes/cache/scratch')))
         scratch.mkdir(parents=True, exist_ok=True)
