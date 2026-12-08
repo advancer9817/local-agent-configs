@@ -517,9 +517,11 @@ providers:
       gemini-3.8-flash:
         name: gemini-3.8-flash
         context_length: 1000000
+        supports_vision: true
       gemini-3.7-flash:
         context_length: 1000000
         name: gemini-3.7-flash
+        supports_vision: true
     default_model: gemini-3.8-flash
     base_url: http://127.0.0.1:8317/v1
     model: gemini-3.8-flash
@@ -533,18 +535,23 @@ providers:
       gemini-3.8-flash:
         name: gemini-3.8-flash
         context_length: 1000000
+        supports_vision: true
       deepseek-v4.1-flash:
         name: deepseek-v4.1-flash
         context_length: 1000000
+        supports_vision: true
       glm-5.3-flash:
         name: glm-5.3-flash
         context_length: 1000000
+        supports_vision: true
       gpt-5.6-luna:
         context_length: 1000000
         name: gpt-5.6-luna
+        supports_vision: true
       GLM-5.3:
         context_length: 1000000
         name: GLM-5.3
+        supports_vision: true
     default_model: gemini-3.8-flash
     base_url: http://35.194.237.91:8317/v1
     model: gemini-3.8-flash

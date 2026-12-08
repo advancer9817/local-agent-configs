@@ -1778,6 +1778,14 @@ git -C /home/advancer/project/local-agent-configs status
 - 验证：Go 全量竞态测试、go vet、模块校验、Windows/Linux 构建、隔离 Playwright 上传预览与确认全流程及桌面/手机布局通过；新增历史范围、WAL 未检查点会话、源文件不变、错误隔离与取消测试。截图中 Windows 挂载目录下的 Hermes 数据库只读提取通过，真实中断任务续提完成；验证未自动触发真实上传。
 - 按用户要求提交并推送上述初始化器变更；本地构建包、截图、运行时配置和无关 `.omc` 文件不纳入提交。云端服务未修改，Windows 原生窗口仍待真机验证。
 
+## 2026-11-25 三端（WSL/Windows/GCP）Hermes 与 Codex 多模态视觉能力统一配置
+
+- 同步三端 Hermes 运行配置（`~/.hermes/config.yaml`）：补齐 `model.supports_vision: true`、`agent.image_input_mode: auto`、`vision.embed_target_bytes: 1048576`，以及全部 `providers.*.models.*` 与 `custom_providers[].models.*` 的 `supports_vision: true`（WSL 20 个模型、Windows 14 个模型、GCP 44 个模型）；写前保留 `.bak-vision-*` 备份，不触动凭据与活跃模型。
+- 同步三端 `~/.cc-switch/cc-switch.db` 中 `app_type='hermes'` 的模型定义（WSL `cpa` 1 行、GCP 5 行；Windows 原已齐备），确保 cc-switch 下发配置不再丢失 `supports_vision: true`。
+- 补齐 WSL `~/.codex/models_cache.json` 中 2 个缺失 `input_modalities` 的模型条目为 `["text", "image"]`（保留非 GPT 模型 `supports_image_detail_original` 原值）。
+- 脱敏配置仓库 `hermes/config.yaml` 同步为 `providers.cpa.models` 与 `providers.cpa-cloud.models` 共 7 个模型补齐 `supports_vision: true`。
+- 验证：在 WSL、Windows（使用本地 Hermes 路由逻辑）与 GCP 均调用 Hermes `decide_image_input_mode` 校验全部已配置模型均解析为 `"native"`；不向外部网关发起探活请求。未执行远端 `git push`。
+
 ## 2026-12-08 个人约束总站、项目文档模板与 everything-claude-code 卸载
 
 ### 背景
@@ -1815,3 +1823,10 @@ git -C /home/advancer/project/local-agent-configs status
   - `restore_configs.py --target` 指向自定义目录时不自动填充约束块，避免改写 HOME 下的真实文件。
 - 验证：tests 下三个模块共 38 项、`test_portable_configs` 7 项全部通过；本机 `--check` 返回 0，`--hindsight` 返回 0（已是最新）。
 - 10 条 Minor 暂缓，记在执行记录中（如第二次 `--apply` 仍会重写 state.json、符号链接目标会被替换成普通文件、BOM 处理、restore 不传递同步失败的退出码等）。
+
+## 2026-12-08 README 与初始化器说明更新
+
+- README 改为中文结构：主要功能、记忆如何工作、安装或升级日常记忆接入、历史会话与文档初始化、客户端配置与辅助插件、仓库结构、凭据数据与升级、验证。这部分为此前未提交的改动，作者和日期未记录，本次一并提交。
+- 仓库结构中 `claude/` 去掉"规则"（第三方 rules 已移除），新增 `core/` 一行。
+- `docs/hindsight-initializer.md`：日常钩子覆盖 Hermes（`hindsight-memory` 插件），注明直连地址与 Bank，补充会话流程分段笔记与提炼失败降级说明。
+- 验证：提交前扫描新增行，未发现凭据，只有占位路径和字段名；未做其他验证。
