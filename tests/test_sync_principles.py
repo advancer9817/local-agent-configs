@@ -81,5 +81,157 @@ class BlockTest(unittest.TestCase):
         self.assertIn('wsl', str(caught.exception))
 
 
+def make_repo(base: Path) -> Path:
+    repo = base / 'repo'
+    (repo / 'core/env').mkdir(parents=True)
+    (repo / 'core/AGENTS.md').write_text('# 约束\n- 规则一\n', encoding='utf-8')
+    (repo / 'core/env/t.md').write_text('## 环境 t\n', encoding='utf-8')
+    for rel in ('claude/CLAUDE.md', 'codex/AGENTS.md', 'hermes/SOUL.md'):
+        path = repo / rel
+        path.parent.mkdir(parents=True)
+        path.write_text(HINDSIGHT + '\n\n' + sp.EMPTY_BLOCK + '\n', encoding='utf-8')
+    return repo
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        base = Path(tempfile.mkdtemp(prefix='sync-principles-'))
+        self.repo = make_repo(base)
+        self.home = base / 'home'
+        self.home.mkdir()
+        self.state = self.home / '.config/personal-principles'
+        self.targets = sp.targets(self.home)
+
+    def run_main(self, *args):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = sp.main(['--home', str(self.home), *args], repo=self.repo)
+        return code, out.getvalue()
+
+    def expected_block(self):
+        return sp.render_block((self.repo / 'core/AGENTS.md').read_text(encoding='utf-8'),
+                               (self.repo / 'core/env/t.md').read_text(encoding='utf-8'))
+
+    def backup_dirs(self):
+        root = self.state / 'backups'
+        return sorted(root.iterdir()) if root.exists() else []
+
+    def test_targets(self):
+        self.assertEqual(self.targets, {
+            'claude': self.home / '.claude/CLAUDE.md',
+            'codex': self.home / '.codex/AGENTS.md',
+            'hermes': self.home / '.hermes/SOUL.md'})
+
+    def test_dry_run_writes_nothing(self):
+        path = self.targets['claude']
+        path.parent.mkdir(parents=True)
+        path.write_text(HINDSIGHT + '\n', encoding='utf-8')
+        before = path.stat().st_mtime_ns
+        code, out = self.run_main('--env', 't')
+        self.assertEqual(code, 0)
+        self.assertEqual(path.read_text(encoding='utf-8'), HINDSIGHT + '\n')
+        self.assertEqual(path.stat().st_mtime_ns, before)
+        self.assertFalse(self.targets['codex'].exists())
+        self.assertIn('---', out)
+        self.assertIn('+++', out)
+        self.assertFalse(self.state.exists())
+
+    def test_apply_creates_and_records(self):
+        import json
+        code, _ = self.run_main('--env', 't', '--apply')
+        self.assertEqual(code, 0)
+        for path in self.targets.values():
+            self.assertEqual(path.read_text(encoding='utf-8'), self.expected_block() + '\n\n')
+        state = json.loads((self.state / 'state.json').read_text())
+        self.assertEqual(set(state['targets']), {'claude', 'codex', 'hermes'})
+        self.assertEqual((self.state / 'env').read_text().strip(), 't')
+
+    def test_apply_is_idempotent(self):
+        self.targets['claude'].parent.mkdir(parents=True)
+        self.targets['claude'].write_text(HINDSIGHT + '\n', encoding='utf-8')
+        self.run_main('--env', 't', '--apply')
+        backups = self.backup_dirs()
+        mtimes = {n: p.stat().st_mtime_ns for n, p in self.targets.items()}
+        code, _ = self.run_main('--apply')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.backup_dirs(), backups)
+        self.assertEqual({n: p.stat().st_mtime_ns for n, p in self.targets.items()}, mtimes)
+
+    def test_backup_before_write(self):
+        path = self.targets['claude']
+        path.parent.mkdir(parents=True)
+        path.write_text(HINDSIGHT + '\n# 原内容\n', encoding='utf-8')
+        self.run_main('--env', 't', '--apply')
+        (stamp,) = self.backup_dirs()
+        self.assertEqual((stamp / 'claude/CLAUDE.md').read_text(encoding='utf-8'),
+                         HINDSIGHT + '\n# 原内容\n')
+
+    def test_refuses_hand_edit(self):
+        self.run_main('--env', 't', '--apply')
+        path = self.targets['codex']
+        edited = path.read_text(encoding='utf-8').replace('- 规则一', '- 手改')
+        path.write_text(edited, encoding='utf-8')
+        (self.repo / 'core/AGENTS.md').write_text('# 约束\n- 规则二\n', encoding='utf-8')
+        code, out = self.run_main('--apply')
+        self.assertEqual(code, 1)
+        self.assertEqual(path.read_text(encoding='utf-8'), edited)
+        self.assertIn('codex', out)
+        self.assertIn('规则二', self.targets['claude'].read_text(encoding='utf-8'))
+        code, _ = self.run_main('--apply', '--force')
+        self.assertEqual(code, 0)
+        self.assertIn('规则二', path.read_text(encoding='utf-8'))
+
+    def test_existing_empty_block_is_not_drift(self):
+        self.run_main('--env', 't', '--apply')
+        for path in self.targets.values():
+            path.write_text(HINDSIGHT + '\n\n' + sp.EMPTY_BLOCK + '\n', encoding='utf-8')
+        code, _ = self.run_main('--apply')
+        self.assertEqual(code, 0)
+        self.assertIn('规则一', self.targets['hermes'].read_text(encoding='utf-8'))
+
+    def test_unrecorded_full_block_is_drift(self):
+        path = self.targets['hermes']
+        path.parent.mkdir(parents=True)
+        path.write_text(sp.render_block('别处写的', None) + '\n', encoding='utf-8')
+        code, out = self.run_main('--env', 't', '--apply')
+        self.assertEqual(code, 1)
+        self.assertIn('别处写的', path.read_text(encoding='utf-8'))
+        self.assertIn('hermes', out)
+
+    def test_corrupt_marker_skips_target(self):
+        path = self.targets['codex']
+        path.parent.mkdir(parents=True)
+        path.write_text(sp.BEGIN + '\n半截\n', encoding='utf-8')
+        code, out = self.run_main('--env', 't', '--apply')
+        self.assertEqual(code, 1)
+        self.assertEqual(path.read_text(encoding='utf-8'), sp.BEGIN + '\n半截\n')
+        self.assertIn('codex', out)
+        self.assertIn('规则一', self.targets['claude'].read_text(encoding='utf-8'))
+        self.assertIn('规则一', self.targets['hermes'].read_text(encoding='utf-8'))
+
+    def test_check(self):
+        self.run_main('--env', 't', '--apply')
+        snapshot = {n: p.read_text(encoding='utf-8') for n, p in self.targets.items()}
+        self.assertEqual(self.run_main('--check')[0], 0)
+        (self.repo / 'core/AGENTS.md').write_text('# 约束\n- 变了\n', encoding='utf-8')
+        self.assertEqual(self.run_main('--check')[0], 1)
+        self.assertEqual({n: p.read_text(encoding='utf-8') for n, p in self.targets.items()},
+                         snapshot)
+        (self.repo / 'core/AGENTS.md').write_text('# 约束\n- 规则一\n', encoding='utf-8')
+        self.assertEqual(self.run_main('--check')[0], 0)
+        (self.repo / 'codex/AGENTS.md').write_text(self.expected_block() + '\n', encoding='utf-8')
+        self.assertEqual(self.run_main('--check')[0], 1)
+
+    def test_preserves_mode(self):
+        path = self.targets['claude']
+        path.parent.mkdir(parents=True)
+        path.write_text(HINDSIGHT + '\n', encoding='utf-8')
+        path.chmod(0o600)
+        self.run_main('--env', 't', '--apply')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
