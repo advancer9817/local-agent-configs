@@ -1741,3 +1741,32 @@ git -C /home/advancer/project/local-agent-configs status
 
 - 删除仓库中已不存在于本机的八个 SDLC 角色 profile（`hermes/profiles/`）、`hermes/PROFILE_LIST.txt` 和 `hermes/references/sdlc-role-profiles.md`，README 目录说明同步。恢复脚本对缺失的 `profiles` 目录按空处理，双机交接 45 项测试通过。
 - 本机清理：`~/.hermes/profiles/.deleted` 墓碑目录，以及 Claude、Hermes、cc-switch、Codex 与家目录下 104 项过期备份和旧日志，共约 385 MB；每类备份保留最新一份，在用配置、数据库和凭据不动。
+
+## 2026-12-08 个人约束总站、项目文档模板与 everything-claude-code 卸载
+
+### 背景
+- 个人工程约束此前散落在 `~/.claude/CLAUDE.md`、`~/.hermes/SOUL.md`、`~/.codex/AGENTS.md` 和第三方 everything-claude-code 规则中，三处内容各自漂移；项目文档也没有统一结构。
+- 设计与计划：`docs/superpowers/specs/2026-12-08-personal-principles-and-project-docs-design.md`、`docs/superpowers/plans/2026-12-08-personal-principles.md`。
+
+### 变更
+- 新增 `core/`：`core/AGENTS.md` 为唯一源头（6 节：基本原则、沟通与开工、安全红线、交付物、项目文档、长期记忆）；`core/env/wsl.md` 存本机路径（每个运行环境一个文件，其他环境待补）；`core/templates/` 提供项目 `AGENTS.md` 与 `docs/`（OVERVIEW、ARCHITECTURE、STATUS、TODO、ITERATION、decisions/0000-template）模板。
+- 新增 `scripts/sync_principles.py`：把源头 + 环境文件渲染成 `<!-- personal-principles-begin/end -->` 标记块，插在 Hindsight 段之后写入三个工具的全局指令文件。默认只显示差异，`--apply` 写入前备份到 `~/.config/personal-principles/backups/`；按 state.json 中的 sha256 识别手改并拒绝覆盖（`--force` 才覆盖）；`--check` 检查漂移；`--only` 限定单个工具；`--hindsight` 同步 Hindsight。
+- 新增 `scripts/principles_hindsight.py`：自带极简 MCP 客户端，把 `core/AGENTS.md` 以固定 `document_id=personal-principles`、`update_mode=replace` 写入 Hindsight，用 `get_document` 返回的 `document_metadata.sha256` 判断是否需要更新；失败写 `hindsight-sync.log`（token 脱敏）并返回 2。
+- 仓库镜像 `claude/CLAUDE.md`、`codex/AGENTS.md`（由 `instructions.md` 改名）、`hermes/SOUL.md` 只保留 Hindsight 段 + 空约束块；`restore_configs.py` 恢复后按已记录的环境自动填充，未知环境时提示手动运行。删除仓库中的第三方 `claude/rules`（15 个文件）。
+- 本机迁移：三个全局指令文件删除旧的个人段落（含旧角色描述句，用户确认不保留），换成约束块；备份在 `~/.config/personal-principles/backups/20261208-161930-pre-migration/`。
+- 卸载 everything-claude-code：`~/.claude/rules`（15 个文件，备份在 `backups/20261208-163103-claude-rules/`）与空目录 `~/.claude/skills/learned` 已删；经用户同意删除 `~/project/everything-claude-code`（GitHub fork 保留）和指向本仓库的符号链接 `~/project/hermes-local-agent-configs`。
+- 其他：MEMORY.md 时区索引行改为 CST，agy 行标注失效；CLIProxyAPI（他人仓库）的 `ITERATION.md` 移到 `docs/` 并写入 `.git/info/exclude`。
+
+### 验证
+- 新增测试 `tests/test_core_content.py`、`tests/test_sync_principles.py`、`tests/test_principles_hindsight.py` 共 34 项通过；`scripts/test_portable_configs.py` 6 项通过（含三工具恢复到其他 HOME）。
+- `tests/test_hermes_handoff.py` 31 项失败、1 项错误，在未改动的 223a5c0 上同样复现（"Cannot verify same-user PID … offline"，本机环境相关），与本次无关，未排查。
+- 本机：`--apply` 返回 0，三个文件与预览逐字节一致；`--check` 返回 0。
+- Hindsight：retain 为异步，约 20 秒后 `get_document` 可查，生成 5 条记忆，`content_hash` 与源头 sha256 一致；按标签 recall 命中；再次运行显示"已是最新"。
+- 新开 `claude -p` 和 `codex exec` 都正确引用约束第 5 节"项目文档"的原文。Hermes 未实测，只核对了 SOUL.md 内容。
+
+### 遗留
+- 其他运行环境文件（Windows 原生、GCP、沙箱等）待用户确认清单后补写。
+- `memorycore/mcore-client/mcore-client.js` 会把含 `ANTHROPIC_AUTH_TOKEN` 的完整 settings.json 复制进仓库，历史提交 83564e6 中有一个非占位值，待处理。
+- `~/AGENTS.md` 与各工具指令文件中的 Hindsight 段重复加载。
+- 仓库 hook 中的 IP 白名单已过时。
+- `codex exec` 结束时有 3 个 Stop hook 报 Failed，原因未排查。
