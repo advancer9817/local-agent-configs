@@ -224,6 +224,18 @@ class CliTest(unittest.TestCase):
         (self.repo / 'codex/AGENTS.md').write_text(self.expected_block() + '\n', encoding='utf-8')
         self.assertEqual(self.run_main('--check')[0], 1)
 
+    def test_hindsight_failure_keeps_written_files(self):
+        from unittest import mock
+        import principles_hindsight
+        with mock.patch.object(principles_hindsight, 'sync_hindsight', return_value=2) as sync:
+            code, _ = self.run_main('--env', 't', '--apply', '--hindsight')
+        self.assertEqual(code, 2)
+        core, state_dir, conn = sync.call_args.args
+        self.assertEqual(core, (self.repo / 'core/AGENTS.md').read_text(encoding='utf-8'))
+        self.assertEqual(state_dir, self.state)
+        self.assertEqual(conn, self.home / '.config/hindsight/connection.json')
+        self.assertIn('规则一', self.targets['claude'].read_text(encoding='utf-8'))
+
     def test_preserves_mode(self):
         path = self.targets['claude']
         path.parent.mkdir(parents=True)

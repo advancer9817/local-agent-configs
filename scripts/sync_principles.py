@@ -214,7 +214,12 @@ def main(argv: list[str] | None = None, repo: Path = REPO) -> int:
         apply_changes(changes, state_dir, state, block)
         if args.env:
             atomic_write(state_dir / 'env', env + '\n')
-    return 1 if any(c.problem for c in changes) else 0
+    code = 1 if any(c.problem for c in changes) else 0
+    if args.hindsight:
+        import principles_hindsight  # 延迟导入，避免循环依赖
+        conn = home / '.config/hindsight/connection.json'
+        code = max(code, principles_hindsight.sync_hindsight(core, state_dir, conn))
+    return code
 
 
 if __name__ == '__main__':
