@@ -52,16 +52,19 @@ class HindsightSyncTest(unittest.TestCase):
         path = self.state_dir / 'hindsight-sync.log'
         return path.read_text(encoding='utf-8').splitlines() if path.exists() else []
 
+    # 2026-12-08 实测 get_document 返回结构：sha 在 document_metadata 下
     def test_skip_when_server_hash_matches(self):
-        call = Recorder({'metadata': {'sha256': SHA}})
+        call = Recorder({'id': 'personal-principles', 'document_metadata': {'sha256': SHA}})
         code, _ = self.run_sync(call)
         self.assertEqual(code, 0)
         self.assertEqual([tool for tool, _ in call.calls], ['get_document'])
 
-    def test_skip_when_hash_nested_under_document(self):
-        call = Recorder({'document': {'metadata': {'sha256': SHA}}})
+    def test_server_hash_wins_over_local_state(self):
+        self.state_dir.mkdir(parents=True)
+        (self.state_dir / 'state.json').write_text(json.dumps({'targets': {}, 'hindsight': SHA}))
+        call = Recorder({'id': 'personal-principles', 'document_metadata': {'sha256': 'old'}})
         self.assertEqual(self.run_sync(call)[0], 0)
-        self.assertNotIn('retain', [tool for tool, _ in call.calls])
+        self.assertIn('retain', [tool for tool, _ in call.calls])
 
     def test_upload_when_not_found(self):
         call = Recorder({'error': "Document 'personal-principles' not found"})

@@ -62,11 +62,9 @@ def mcp_call(tool: str, args: dict, conn_path: Path, timeout: int = 35) -> dict:
 
 
 def _server_sha(document: dict) -> str | None:
-    for holder in (document, document.get('document') or {}):
-        metadata = holder.get('metadata') if isinstance(holder, dict) else None
-        if isinstance(metadata, dict) and metadata.get('sha256'):
-            return metadata['sha256']
-    return None
+    """get_document 把 retain 时的 metadata 放在 document_metadata 下（2026-12-08 实测）。"""
+    metadata = document.get('document_metadata')
+    return metadata.get('sha256') or None if isinstance(metadata, dict) else None
 
 
 def _token(conn_path: Path) -> str | None:
