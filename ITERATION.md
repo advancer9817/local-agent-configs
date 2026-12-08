@@ -1777,3 +1777,41 @@ git -C /home/advancer/project/local-agent-configs status
 - 单个数据库读取失败记录到来源并继续其他来源，保留已提取会话；取消或本地结果写入失败仍停止任务。将数据库 I/O 错误与结构问题区分，完成日志列出解析失败数量。
 - 验证：Go 全量竞态测试、go vet、模块校验、Windows/Linux 构建、隔离 Playwright 上传预览与确认全流程及桌面/手机布局通过；新增历史范围、WAL 未检查点会话、源文件不变、错误隔离与取消测试。截图中 Windows 挂载目录下的 Hermes 数据库只读提取通过，真实中断任务续提完成；验证未自动触发真实上传。
 - 按用户要求提交并推送上述初始化器变更；本地构建包、截图、运行时配置和无关 `.omc` 文件不纳入提交。云端服务未修改，Windows 原生窗口仍待真机验证。
+
+## 2026-12-08 个人约束总站、项目文档模板与 everything-claude-code 卸载
+
+### 背景
+- 个人工程约束此前散落在 `~/.claude/CLAUDE.md`、`~/.hermes/SOUL.md`、`~/.codex/AGENTS.md` 和第三方 everything-claude-code 规则中，三处内容各自漂移；项目文档也没有统一结构。
+- 设计与计划：`docs/superpowers/specs/2026-12-08-personal-principles-and-project-docs-design.md`、`docs/superpowers/plans/2026-12-08-personal-principles.md`。
+
+### 变更
+- 新增 `core/`：`core/AGENTS.md` 为唯一源头（6 节：基本原则、沟通与开工、安全红线、交付物、项目文档、长期记忆）；`core/env/wsl.md` 存本机路径（每个运行环境一个文件，其他环境待补）；`core/templates/` 提供项目 `AGENTS.md` 与 `docs/`（OVERVIEW、ARCHITECTURE、STATUS、TODO、ITERATION、decisions/0000-template）模板。
+- 新增 `scripts/sync_principles.py`：把源头 + 环境文件渲染成 `<!-- personal-principles-begin/end -->` 标记块，插在 Hindsight 段之后写入三个工具的全局指令文件。默认只显示差异，`--apply` 写入前备份到 `~/.config/personal-principles/backups/`；按 state.json 中的 sha256 识别手改并拒绝覆盖（`--force` 才覆盖）；`--check` 检查漂移；`--only` 限定单个工具；`--hindsight` 同步 Hindsight。
+- 新增 `scripts/principles_hindsight.py`：自带极简 MCP 客户端，把 `core/AGENTS.md` 以固定 `document_id=personal-principles`、`update_mode=replace` 写入 Hindsight，用 `get_document` 返回的 `document_metadata.sha256` 判断是否需要更新；失败写 `hindsight-sync.log`（token 脱敏）并返回 2。
+- 仓库镜像 `claude/CLAUDE.md`、`codex/AGENTS.md`（由 `instructions.md` 改名）、`hermes/SOUL.md` 只保留 Hindsight 段 + 空约束块；`restore_configs.py` 恢复后按已记录的环境自动填充，未知环境时提示手动运行。删除仓库中的第三方 `claude/rules`（15 个文件）。
+- 本机迁移：三个全局指令文件删除旧的个人段落（含旧角色描述句，用户确认不保留），换成约束块；备份在 `~/.config/personal-principles/backups/20261208-161930-pre-migration/`。
+- 卸载 everything-claude-code：`~/.claude/rules`（15 个文件，备份在 `backups/20261208-163103-claude-rules/`）与空目录 `~/.claude/skills/learned` 已删；经用户同意删除 `~/project/everything-claude-code`（GitHub fork 保留）和指向本仓库的符号链接 `~/project/hermes-local-agent-configs`。
+- 其他：MEMORY.md 时区索引行改为 CST，agy 行标注失效；CLIProxyAPI（他人仓库）的 `ITERATION.md` 移到 `docs/` 并写入 `.git/info/exclude`。
+
+### 验证
+- 新增测试 `tests/test_core_content.py`、`tests/test_sync_principles.py`、`tests/test_principles_hindsight.py` 共 34 项通过；`scripts/test_portable_configs.py` 6 项通过（含三工具恢复到其他 HOME）。
+- `tests/test_hermes_handoff.py` 31 项失败、1 项错误，在未改动的 223a5c0 上同样复现（"Cannot verify same-user PID … offline"，本机环境相关），与本次无关，未排查。
+- 本机：`--apply` 返回 0，三个文件与预览逐字节一致；`--check` 返回 0。
+- Hindsight：retain 为异步，约 20 秒后 `get_document` 可查，生成 5 条记忆，`content_hash` 与源头 sha256 一致；按标签 recall 命中；再次运行显示"已是最新"。
+- 新开 `claude -p` 和 `codex exec` 都正确引用约束第 5 节"项目文档"的原文。Hermes 未实测，只核对了 SOUL.md 内容。
+
+### 遗留
+- 其他运行环境文件（Windows 原生、GCP、沙箱等）待用户确认清单后补写。
+- `memorycore/mcore-client/mcore-client.js` 会把含 `ANTHROPIC_AUTH_TOKEN` 的完整 settings.json 复制进仓库，历史提交 83564e6 中有一个非占位值，待处理。
+- `~/AGENTS.md` 与各工具指令文件中的 Hindsight 段重复加载。
+- 仓库 hook 中的 IP 白名单已过时。
+- `codex exec` 结束时有 3 个 Stop hook 报 Failed，原因未排查。
+
+### 审查修复（同日）
+- 独立审查（新上下文）报告 0 个 Critical、4 个 Important，已全部修复，每项都先写失败测试：
+  - CRLF 文件写入后块外换行保持不变（新插入的约束块本身用 LF）；
+  - Hindsight 连接或查询失败时一律返回 2 并记日志，不再凭本地 state 报"已是最新"；
+  - MCP 工具返回 `isError` 时按失败处理（实测 not found 时 `isError=False`，不受影响）；
+  - `restore_configs.py --target` 指向自定义目录时不自动填充约束块，避免改写 HOME 下的真实文件。
+- 验证：tests 下三个模块共 38 项、`test_portable_configs` 7 项全部通过；本机 `--check` 返回 0，`--hindsight` 返回 0（已是最新）。
+- 10 条 Minor 暂缓，记在执行记录中（如第二次 `--apply` 仍会重写 state.json、符号链接目标会被替换成普通文件、BOM 处理、restore 不传递同步失败的退出码等）。

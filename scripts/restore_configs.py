@@ -13,6 +13,7 @@ import shutil
 import sys
 import tomllib
 from portable_paths import REPO, resolve_templates
+import sync_principles
 
 
 def render_text(text: str, home: Path) -> str:
@@ -58,10 +59,8 @@ def restore(agent, home, target):
                  ('scripts/statusline.sh', 'statusline.sh'),
                  ('installed_plugins.json', 'plugins/installed_plugins.json'),
                  ('known_marketplaces.json', 'plugins/known_marketplaces.json')]
-        files += [(str(p.relative_to(source)), str(p.relative_to(source)))
-                  for p in (source / 'rules').rglob('*') if p.is_file()]
     elif agent == 'codex':
-        files = [(name, name) for name in ('config.toml', 'instructions.md', 'hooks.json')]
+        files = [(name, name) for name in ('config.toml', 'AGENTS.md', 'hooks.json')]
     else:
         files = [(name, name) for name in ('config.yaml', 'SOUL.md')]
         for folder in ('memories', 'profiles', 'hindsight'):
@@ -100,7 +99,22 @@ def restore(agent, home, target):
                       'restored_files': len(changed), 'backup': str(backup),
                       'secrets_restored': False}, ensure_ascii=False))
     print('Sanitized templates only: configure credentials and install missing optional plugins separately.')
+    fill_principles(agent, home, target)
     return changed
+
+
+def fill_principles(agent, home, target):
+    """恢复出的指令文件只带空约束块；已知本机环境时立即用 core/ 填充。"""
+    if target != home / ('.' + agent):
+        # sync_principles 只认 <home>/.<agent>；自定义目标不填充，免得改写 HOME 下的真实文件
+        print('约束块留空：自定义 --target 不自动填充')
+        return
+    try:
+        sync_principles.resolve_env(None, home / '.config/personal-principles', REPO / 'core/env')
+    except SystemExit:
+        print('约束块留空：运行 scripts/sync_principles.py --env <名称> --apply')
+        return
+    sync_principles.main(['--home', str(home), '--apply', '--only', agent])
 
 
 def main():

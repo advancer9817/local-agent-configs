@@ -13,6 +13,7 @@ import tomllib
 import unittest
 import yaml
 from portable_paths import REPO, portable_text, resolve_templates
+from sync_principles import EMPTY_BLOCK, block_of, mirrors
 
 
 class PortableConfigsTest(unittest.TestCase):
@@ -53,6 +54,28 @@ class PortableConfigsTest(unittest.TestCase):
                     continue
                 self.assertIsNone(pattern.search(path.read_text()), str(path.relative_to(REPO)))
 
+    def test_mirrors_hold_empty_block(self):
+        for mirror in mirrors(REPO):
+            text = mirror.read_text(encoding='utf-8')
+            self.assertEqual(block_of(text), EMPTY_BLOCK, mirror.name)
+            self.assertIn('<!-- hindsight-memory-rules-end -->', text, mirror.name)
+
+    def test_codex_mirror_keeps_direct_connect_line(self):
+        self.assertIn('不启用 SSH 回环转发', (REPO / 'codex/AGENTS.md').read_text(encoding='utf-8'))
+
+    def test_restore_to_custom_target_leaves_home_untouched(self):
+        base = Path(tempfile.mkdtemp(prefix='config-target-test-'))
+        home, target = base / 'home', base / 'elsewhere'
+        (home / '.config/personal-principles').mkdir(parents=True)
+        (home / '.config/personal-principles/env').write_text('wsl\n')
+        result = subprocess.run([sys.executable, str(REPO / 'scripts/restore_configs.py'), 'codex',
+                                 '--home', str(home), '--target', str(target)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((home / '.codex/AGENTS.md').exists())
+        self.assertEqual(block_of((target / 'AGENTS.md').read_text(encoding='utf-8')), EMPTY_BLOCK)
+        self.assertIn('约束块留空', result.stdout)
+
     def test_restore_from_other_directory(self):
         scratch = Path(os.environ.get('TMPDIR', str(Path.home() / '.hermes/cache/scratch')))
         scratch.mkdir(parents=True, exist_ok=True)
@@ -83,6 +106,11 @@ class PortableConfigsTest(unittest.TestCase):
             if agent == 'claude':
                 self.assertEqual(shlex.split(config['statusLine']['command'])[1],
                                  str(target / 'statusline.sh'))
+                self.assertFalse((target / 'rules').exists())
+            if agent == 'codex':
+                self.assertTrue((target / 'AGENTS.md').is_file())
+                self.assertFalse((target / 'instructions.md').exists())
+            self.assertIn('约束块留空', result.stdout)
             if agent in ('claude', 'codex'):
                 shared = home / '.local/lib/hindsight'
                 for name in ('hindsight-hook.py', 'session_documents.py', 'ingest_safety.py'):
