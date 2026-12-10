@@ -1830,3 +1830,8 @@ git -C /home/advancer/project/local-agent-configs status
 - 仓库结构中 `claude/` 去掉"规则"（第三方 rules 已移除），新增 `core/` 一行。
 - `docs/hindsight-initializer.md`：日常钩子覆盖 Hermes（`hindsight-memory` 插件），注明直连地址与 Bank，补充会话流程分段笔记与提炼失败降级说明。
 - 验证：提交前扫描新增行，未发现凭据，只有占位路径和字段名；未做其他验证。
+
+## 2026-12-08 Hermes 恢复模板对齐统一约束
+
+- 清理 `hermes/memories/USER.md` 中的旧仓库路径、旧记忆后端、免确认与自动修复等旧条款，以及与 `core/AGENTS.md` 重复的沟通、交付和设备约束。工程规则与环境路径由 `core/` 维护；模板保留业务、界面及独立的安全偏好。
+- 验证：同一隔离 HOME 恢复场景改前检出 9 类旧条款，改后确认 `SOUL.md` 加载统一约束、`USER.md` 不再带回旧规则且独立偏好保留；便携配置测试 7 项通过，本机只读 `--check` 通过。未启动 Hermes 新会话，未修改钩子或本机运行配置。

@@ -1,12 +1,10 @@
-Hermes as general router not SDLC-only. Keep mcore/CPA local UI tweaks. 方案/实施细节文档一律交付HTML版(output目录)。
+Hermes as general router not SDLC-only. Keep mcore/CPA local UI tweaks.
 §
-User prefers durable learning in lmmcp/MCP plus class-level skill updates. Local Hermes config should be versioned in ./project/hermes-local-agent-configs as a sanitized repo excluding secrets/runtime state, with ITERATION.md current.
+可复用的做法优先沉淀到对应技能中。
 §
 用户希望项目可被他人复用；实现时要优先考虑兼容性、通用性、可移植部署脚本，以及运行命令的执行目录。路径、IP、用户名、项目根目录等不应硬编码，应支持参数、环境变量或自动发现。
 §
-直接给原始数据/凭据不追问；环境故障全自动后台修复；不喜繁琐确认；中文回复；激进清理无用数据(保护高重要度与已用数据)。
-§
-交流规范：使用中文交流。
+能自行核实的事项先核实，减少重复提问；清理时保护高重要度和正在使用的数据。
 §
 架构偏好: 业务聚合在程序层，严禁SQL堆复杂函数。
 §
@@ -14,9 +12,9 @@ User prefers durable learning in lmmcp/MCP plus class-level skill updates. Local
 §
 Hermes与CPA联动由cc-switch统一管理激活。配置库本机路径使用可移植相对路径；Hindsight不强制回环/SSH，用户选择HTTP IP直连。
 §
-命令与安全偏好: 排障或操作命令必须单步原子给出，严禁 && 或分号组合; 严禁使用第三方不可信免费穿透传输含Key/敏感数据的明文业务(防抓包泄露); 公网严禁暴露无认证Shell终端; 凭据文件收紧权限(600/700); 偏好大厂纯用户态免tun方案。
+安全偏好: 严禁使用第三方不可信免费穿透传输含Key/敏感数据的明文业务(防抓包泄露); 公网严禁暴露无认证Shell终端; 凭据文件收紧权限(600/700); 偏好大厂纯用户态免tun方案。
 §
-受控公司电脑约束与桌面规范：用户使用受控公司电脑，严禁安装本地后台服务、第三方虚拟网卡驱动（如 TUN/TAP），严禁在 Windows 桌面上生成未明确要求的快捷方式（.rdp 等桌面图标，用户不喜欢桌面杂乱），必须仅使用系统原生工具（mstsc、原生终端 ssh）。排障或调试时严禁直接通过反向隧道流式传输大文件（易触发 8MB 断流与守护误杀）。
+受控公司电脑排障仅使用系统原生工具（mstsc、原生终端 ssh）。排障或调试时严禁直接通过反向隧道流式传输大文件（易触发 8MB 断流与守护误杀）。
 §
 UI/桌面偏好：偏好macOS Light浅白风格(#f5f5f7底色、白底黑字终端、彩色交通灯按钮左置)。严禁浏览器原生alert/confirm，交互提示与诊断必须用全局模态弹窗或Toast。远程桌面用纯色背景防重绘卡顿。
 §
