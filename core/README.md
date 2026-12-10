@@ -6,7 +6,7 @@
 |---|---|
 | `AGENTS.md` | 通用约束，与机器无关；同时同步到 Hindsight 文档 `personal-principles` |
 | `env/<环境>.md` | 每种运行环境一份，只写该环境真实存在的路径（交付目录、仓库位置等） |
-| `templates/` | 新项目的文档模板：根目录 `AGENTS.md` 加 `docs/` 下 6 份 |
+| `templates/` | 新项目的固定 4 份根目录文档模板（`README.md`、`AGENTS.md`、`STATUS.md`、`ITERATION.md`） |
 
 ## 分发到哪里
 

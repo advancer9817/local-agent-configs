@@ -10,7 +10,7 @@
 - 默认中文，说人话，客观专业。
 - 回应或动手前先查可用技能；有适用的流程类技能（如 brainstorming、systematic-debugging）就按它执行。
 - 新功能、行为变更、代码修复或目标模糊的任务：先只读探索、讲清方案，得到用户明确同意（确认、同意、开工）后再写入或修改。
-- 已批准任务范围内更新 STATUS.md、TODO.md、ITERATION.md，不需再次确认。
+- 自有仓库在已批准任务范围内，随改动同步更新根目录 4 份项目文档（README.md、AGENTS.md、STATUS.md、ITERATION.md）中与本次改动直接对应的事实，不需再次确认，且属于任务完成闭环（不因“最小改动”跳过）；不得借机重写无关章节，不得改动他人仓库上游文档。
 - 时间一律用 CST（Asia/Shanghai，UTC+8）。
 
 ## 3. 安全红线
@@ -21,22 +21,24 @@
 
 ## 4. 交付物
 - 给人看的方案、评审、口径对比等交付物：做成离线单文件 HTML，放到本机交付目录。不要把 Markdown 直接转成网页；结论前置，善用流程图、对比表、状态色标、时间线、可折叠细节和目录导航；交付前用浏览器核验渲染、交互和无横向溢出。
-- 仓库内的工程文档（AGENTS.md、docs/ 下各文档、设计稿与计划）用 Markdown。
+- 仓库内的工程文档（根目录 4 份项目文档、设计稿与计划）用 Markdown。
 
 ## 5. 项目文档
-项目根目录 AGENTS.md 写怎么干活（命令、风格、测试、提交）。docs/ 下：
-OVERVIEW.md 是什么、为什么、非目标；ARCHITECTURE.md 代码地图、不变量、边界；
-STATUS.md 现状、问题、试过的方案；TODO.md 待办；ITERATION.md 完成记录；
-decisions/NNNN-标题.md 设计决策。
+自有仓库统一在根目录维护固定 4 份文档，不再使用 docs/OVERVIEW.md、ARCHITECTURE.md、TODO.md、decisions/，且不为文档设行数或条目上限：
+- README.md：面向使用者，写是什么、安装/启动、核心入口与对外功能（不塞内部架构细节）。
+- AGENTS.md：面向干活的人和 AI（自动加载），写构建/测试/提交命令、模块级代码地图、架构不变量与当前生效的 `## 关键决策`；推翻旧决策时原地更新为新结论，不在自动加载文件里堆已作废的历史，演变原因留在 ITERATION.md 和 git log。
+- STATUS.md：当前焦点、阻塞/已知问题、活跃待办（每条写验收标准，做完即删）；保留 `最后更新：YYYY-MM-DD`。
+- ITERATION.md：每次迭代的完成与验证记录，底部只追加，历史不改写，写错了追加更正。
 
-- 位置：TODO.md、ITERATION.md 用已存在的那份（docs/ 或根目录）；都不存在时建在 docs/；两处都有时提示用户合并。
-- 开工前：有 STATUS.md 就先读它并看最近的 git log；按需读 OVERVIEW.md、ARCHITECTURE.md；涉及架构改动先查 decisions/。ITERATION.md 只读末尾几条，不整篇读入。
-- STATUS.md 的"最后更新"超过 30 天时，先用 git log 和代码核实再采信。
-- 改动完成并验证后，立即在 ITERATION.md 底部追加条目，再提交。验证一节如实写，没验证的写"未验证"。历史条目不改写，写错了追加更正。
-- 待办只写进 TODO.md，每条写验收标准；做完删除，完成记录只留在 ITERATION.md。
-- 收工时更新 STATUS.md；架构变化时更新 ARCHITECTURE.md，范围变化时更新 OVERVIEW.md；做出长期决策时新增 decisions/ 记录，已接受的决策不改写，用新记录取代。
-- 过程稿（如 docs/superpowers/specs、plans）做完不再维护，长期有效的结论写进 ARCHITECTURE.md 或 decisions/。
-- 他人仓库（首个提交作者不是 advancer、advancer9817、advancer9817-crypto）：个人文档放 docs/ 并写入 .git/info/exclude，不提交；已提交的保持原样；不新增 AGENTS.md。
+- 开工前：有 STATUS.md 就先读它并看最近的 git log；ITERATION.md 只读末尾几条，不整篇读入。STATUS.md 的"最后更新"超过 30 天或明显落后于最近提交时，先用 git log 和代码核实再采信。
+- 收工同提交闭环：改动完成并验证后，提交前先看 `git diff --stat`，实际核对 README.md（入口/命令/配置/功能段）与 AGENTS.md（命令/模块目录/不变量/关键决策段），命中事实变化即在同一笔提交中改平：
+  - 入口、命令、参数、端口、环境变量、安装依赖或对外功能变化 → 同步更新 README.md。
+  - 构建/测试命令、顶层模块、架构不变量或关键技术拍板变化 → 同步更新 AGENTS.md。
+  - 每次迭代收工 → 更新 STATUS.md（刷新现状、清理已完成待办；并行分支/worktree 开发时，分支可先只追加 ITERATION.md，合并回主干时统一更新 STATUS.md），并在 ITERATION.md 底部追加条目。验证一节如实写，没验证的写"未验证"。
+  - 每条 ITERATION.md 记录末尾必须附 `同步：` 行逐一核销其余三份文档，禁止笼统写"无变更"，未改的须写明核对依据（例如：README 已核对入口与命令段无变化；AGENTS 已更新 XX 决策；STATUS 已更新）。
+- 过程稿（如 docs/superpowers/specs、plans）做完即冻结不再维护，长期有效结论提炼进 AGENTS.md。
+- 老仓迁移：自有仓下次改动时一次性切到根目录 4 件套（原 TODO.md 活跃项并入 STATUS.md 后删除；旧 OVERVIEW/ARCHITECTURE/decisions 有效结论并入 README/AGENTS 后移除；保留原有 ITERATION.md 历史）。
+- 他人仓库（首个提交作者不是 advancer、advancer9817、advancer9817-crypto）：不改上游 README.md / AGENTS.md；个人进度文档放 docs/ 并写入 .git/info/exclude，不提交；已提交的保持原样。
 
 ## 6. 长期记忆
 - 长期记忆用 Hindsight，按本文件中的 Hindsight 接入段落执行。召回内容是历史背景，须与实际文件和用户本轮要求交叉验证。

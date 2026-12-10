@@ -9,8 +9,7 @@ CORE = REPO / 'core'
 PERSONAL_PATH = re.compile(r'/home/[^/\s]+|/mnt/[a-z]/Users/|(?i:[a-z]:[\\/]+Users[\\/]+)')
 SECTIONS = ['## 1. 基本原则', '## 2. 沟通与开工', '## 3. 安全红线',
             '## 4. 交付物', '## 5. 项目文档', '## 6. 长期记忆']
-TEMPLATES = {'AGENTS.md', 'docs/OVERVIEW.md', 'docs/ARCHITECTURE.md', 'docs/STATUS.md',
-             'docs/TODO.md', 'docs/ITERATION.md', 'docs/decisions/0000-template.md'}
+TEMPLATES = {'README.md', 'AGENTS.md', 'STATUS.md', 'ITERATION.md'}
 
 
 class CoreContentTest(unittest.TestCase):
@@ -37,8 +36,22 @@ class CoreContentTest(unittest.TestCase):
         self.assertEqual(found, TEMPLATES)
 
     def test_status_template_has_date(self):
-        text = (CORE / 'templates/docs/STATUS.md').read_text(encoding='utf-8')
+        text = (CORE / 'templates/STATUS.md').read_text(encoding='utf-8')
         self.assertIn('最后更新：YYYY-MM-DD', text)
+
+    def test_agents_template_has_decisions(self):
+        text = (CORE / 'templates/AGENTS.md').read_text(encoding='utf-8')
+        self.assertIn('## 关键决策', text)
+
+    def test_iteration_template_has_sync(self):
+        text = (CORE / 'templates/ITERATION.md').read_text(encoding='utf-8')
+        self.assertIn('### 同步', text)
+
+    def test_core_rules_cover_four_root_docs_without_length_cap(self):
+        text = (CORE / 'AGENTS.md').read_text(encoding='utf-8')
+        for name in ('README.md', 'AGENTS.md', 'STATUS.md', 'ITERATION.md'):
+            self.assertIn(name, text)
+        self.assertIn('不为文档设行数或条目上限', text)
 
 
 if __name__ == '__main__':

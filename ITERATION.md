@@ -1835,3 +1835,26 @@ git -C /home/advancer/project/local-agent-configs status
 
 - 清理 `hermes/memories/USER.md` 中的旧仓库路径、旧记忆后端、免确认与自动修复等旧条款，以及与 `core/AGENTS.md` 重复的沟通、交付和设备约束。工程规则与环境路径由 `core/` 维护；模板保留业务、界面及独立的安全偏好。
 - 验证：同一隔离 HOME 恢复场景改前检出 9 类旧条款，改后确认 `SOUL.md` 加载统一约束、`USER.md` 不再带回旧规则且独立偏好保留；便携配置测试 7 项通过，本机只读 `--check` 通过。未启动 Hermes 新会话，未修改钩子或本机运行配置。
+
+
+## 2026-12-10 项目文档规范精简为根目录固定 4 件套
+
+### 背景
+原 7 份项目文档体系分散在根目录与 `docs/` 下，日常迭代维护成本高；规则中也未将 `README.md` 纳入收工闭环与自有仓免确认同步范围，导致 `README.md` 与项目现状容易脱节。
+
+### 变更
+- `core/AGENTS.md`：第 2 节限定自有仓库在已批准任务范围内随改动同步更新根目录 4 份文档中与本次改动直接对应的事实，免再次确认且不因“最小改动”跳过，同时禁止借机重写无关章节或碰他人仓库上游文档；第 4 节同步更新工程文档列表；第 5 节精简为根目录固定 4 件套（`README.md`、`AGENTS.md`、`STATUS.md`、`ITERATION.md`），明确不设行数/条目上限、`AGENTS.md` 的 `## 关键决策` 原地维护现行结论、提交前必核对 `README.md`/`AGENTS.md` 并在 `ITERATION.md` 末尾逐项写明 `同步：` 依据；他人仓库个人进度继续放 `docs/` 并写进 `.git/info/exclude`。
+- `core/templates/`：移除旧 `docs/` 下 6 份模板与 `decisions/` 目录，改为根目录 4 份模板（`README.md`、`AGENTS.md`、`STATUS.md`、`ITERATION.md`）。
+- `core/README.md`：同步更新 `templates/` 说明。
+- `tests/test_core_content.py`：更新模板集合断言，补充 `## 关键决策`、`### 同步` 与无长度上限规则校验。
+
+### 验证
+- `python3 -m unittest tests/test_core_content.py tests/test_sync_principles.py tests/test_principles_hindsight.py -v`：41/41 通过。
+- `python3 scripts/test_portable_configs.py`：7/7 通过。
+- `python3 scripts/sync_principles.py --apply --hindsight` 与 `--check`：已同步至 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`、`~/.hermes/SOUL.md` 及 Hindsight（`sha256 3fc797dd943e`），漂移检查通过。
+- `tests/test_hermes_handoff.py`：本机同用户进程 PID 1855 活跃触发离线保护未通过（与本次改动无关，本次未修改 `hermes_handoff.py`）。
+
+### 同步
+- README.md：已核对本仓 `README.md` 入口、命令与仓库结构段（`core/` 已指向 `core/README.md`，而 `core/README.md` 已同步更新），无事实变化。
+- AGENTS.md：本仓尚未建立项目级根目录 `AGENTS.md`（本轮仅更新全局规则源头 `core/`）。
+- STATUS.md：本仓尚未建立根目录 `STATUS.md`（本轮未顺带迁移本仓为试点仓）。
